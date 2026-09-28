@@ -1,10 +1,43 @@
-# PDF RAG Chat — Groq + HuggingFace Embeddings + ChromaDB
+# PDF Assistant — RAG + Web Search + LLM Router (Groq + ChromaDB + LangGraph)
 
-A simple, modular Retrieval-Augmented Generation (RAG) system that answers
-questions about your PDF files. Built as separate, single-purpose files so
-each stage of the pipeline is easy to read, test, and swap out.
+A modular question-answering system that routes every question to the right
+source: your own PDF documents (RAG), a live web search (Tavily), or the
+LLM's own general knowledge — decided automatically per question by a
+LangGraph router. Built as separate, single-purpose files so each stage is
+easy to read, test, and swap out.
 
-## Pipeline overview
+## How a question gets answered
+
+```
+                              question
+                                 │
+                                 ▼
+                         ┌───────────────┐
+                         │   retrieve    │   ChromaDB similarity search
+                         │  (always runs)│   against your ingested PDFs
+                         └───────┬───────┘
+                                 ▼
+                         ┌───────────────┐
+                         │    router     │   "retrieve-then-decide":
+                         │               │   strong doc match → rag
+                         └───────┬───────┘   weak/no match → ask an LLM
+                    ┌────────────┼────────────┐   classifier: web or llm
+                    ▼            ▼            ▼
+               ┌────────┐   ┌────────┐   ┌────────┐
+               │  rag   │   │  web   │   │  llm   │
+               │ your   │   │ Tavily │   │ Groq,  │
+               │ PDFs   │   │ search │   │ no ctx │
+               └───┬────┘   └───┬────┘   └───┬────┘
+                    └────────────┼────────────┘
+                                 ▼
+                              answer
+```
+
+This graph is defined in `graph.py` and its structure can always be
+re-diagrammed with `python generate_diagram.py` (prints Mermaid source
+straight from the actual compiled graph — never goes stale).
+
+## Pipeline overview (the RAG side)
 
 ```
 PDF files
@@ -22,31 +55,37 @@ embedder.py   → HuggingFaceEmbedder turns each Chunk's text into a vector
 vector_store.py → ChromaVectorStore stores embedded Chunks in a persistent
    │               local ChromaDB collection (chroma_db/ folder)
    ▼
-rag_pipeline.py → RAGPipeline: embeds your question, retrieves the top-k
-   │               most similar chunks from ChromaDB, and asks a Groq-hosted
-   │               LLM (Llama 3.3 70B by default) to answer using only that
-   │               retrieved context
+rag_pipeline.py → RAGPipeline: retrieval + Groq answer generation, reused
+   │               by the "rag" node in the router graph below
    ▼
-app.py        → Streamlit chat UI on top of RAGPipeline (upload PDFs, ask
-                 questions, see which source/page each answer came from)
+router.py     → Router: decides rag / web / llm per question
+web_search.py → TavilySearch: live web search for the "web" path
+graph.py      → RAGRouterGraph: the LangGraph StateGraph wiring it all together
+   ▼
+app.py        → Streamlit chat UI on top of the router graph (upload PDFs,
+                 ask anything, see which path answered + its sources)
 ```
 
 ## File-by-file
 
 | File | Purpose |
 |---|---|
-| `config.py` | All settings in one place: chunk size, embedding model, Groq model, paths |
+| `config.py` | All settings in one place: chunk size, embedding model, Groq model, router threshold, Tavily settings |
 | `document.py` | `Document` / `Chunk` data structures + `PDFLoader` |
 | `chunker.py` | `RecursiveChunker` — recursive character text splitting |
 | `embedder.py` | `HuggingFaceEmbedder` — sentence-transformers embedding wrapper |
 | `vector_store.py` | `ChromaVectorStore` — ChromaDB persistence + similarity search |
-| `rag_pipeline.py` | `RAGPipeline` — ties everything together + calls Groq's LLM |
-| `app.py` | Streamlit frontend |
+| `rag_pipeline.py` | `RAGPipeline` — retrieval + Groq answer generation for the RAG path |
+| `router.py` | `Router` — decides rag / web / llm per question ("retrieve-then-decide") |
+| `web_search.py` | `TavilySearch` — thin wrapper around the Tavily web search API |
+| `graph.py` | `RAGRouterGraph` — the LangGraph graph tying retrieve → router → {rag, web, llm} together |
+| `generate_diagram.py` | Prints the current graph's Mermaid diagram source (regenerate anytime the graph changes) |
+| `app.py` | Streamlit frontend — chat UI with a per-answer routing badge |
 
 Every file also has a small `if __name__ == "__main__":` block at the
 bottom so you can test each stage on its own, e.g. `python document.py`,
 `python chunker.py`, `python embedder.py`, `python vector_store.py`,
-`python rag_pipeline.py`.
+`python rag_pipeline.py`, `python graph.py`.
 
 ## Setup
 
@@ -61,7 +100,17 @@ bottom so you can test each stage on its own, e.g. `python document.py`,
    # then edit .env and set GROQ_API_KEY=gsk_...
    ```
 
-3. **Add your PDFs.** Drop your 3 PDF files into the `data/` folder
+3. **(Optional) Add a Tavily API key**, to enable the "web" routing path.
+   Sign up free at https://app.tavily.com (no credit card, 1,000 searches/month
+   free tier), grab the key from your dashboard, and add it to the same `.env`:
+   ```bash
+   TAVILY_API_KEY=tvly-...
+   ```
+   Without this key, the app still works fine — questions that would have
+   gone to web search fall back to the plain LLM path instead, and the
+   sidebar shows "Web search: disabled" so you always know why.
+
+4. **Add your PDFs.** Drop your PDF files into the `data/` folder
    (or upload them directly through the Streamlit sidebar — either works).
 
 ## Running it
@@ -71,14 +120,39 @@ bottom so you can test each stage on its own, e.g. `python document.py`,
 streamlit run app.py
 ```
 Then in the sidebar: upload PDFs (or use the ones already in `data/`),
-click **"Process / Ingest PDFs"**, and start asking questions in the chat box.
+click **"Process / Ingest PDFs"**, and start asking anything in the chat
+box. Each answer shows a small badge (📚 documents / 🌐 web search /
+🤖 general knowledge) telling you which path answered it, plus the reason
+the router chose that path.
 
 **Option B — command line, no UI:**
 ```bash
-python rag_pipeline.py
+python graph.py
 ```
-This ingests everything in `data/` and runs one sample question so you can
-confirm the whole pipeline works end to end.
+This ingests everything in `data/` (via the underlying `RAGPipeline`) and
+runs a few sample questions through the full router graph, printing which
+route each one took and the answer — good for confirming everything works
+end to end without opening a browser.
+
+## How the router decides (the "retrieve-then-decide" strategy)
+
+1. Every question always runs a ChromaDB similarity search first — this is
+   cheap, so there's no reason to skip it.
+2. If the single closest chunk's distance is at or below
+   `config.RAG_DISTANCE_THRESHOLD` (default `0.5`), the router trusts that
+   match and routes straight to RAG. No extra LLM call spent deciding —
+   the common case (a question about your documents) stays fast.
+3. If the match is weak or there's no match at all, one small, deterministic
+   (`temperature=0`) Groq call classifies the question: does it need a live
+   web search (news, prices, current events, specific facts) or is it
+   general-knowledge/conversational/reasoning (routes to plain LLM)?
+4. If the classifier picks "web" but no `TAVILY_API_KEY` is configured, the
+   router gracefully falls back to the LLM path instead of erroring out.
+
+`RAG_DISTANCE_THRESHOLD` is a reasonable starting point, not an empirically
+tuned value for your specific documents — if you notice RAG being skipped
+for questions your PDFs actually answer, raise it; if plain questions are
+incorrectly routed to your documents, lower it.
 
 ## Notes / things you can tune (all in `config.py`)
 
@@ -91,11 +165,17 @@ confirm the whole pipeline works end to end.
   RAG use case. Swap in any other `sentence-transformers`-compatible
   HuggingFace model name if you want to experiment (e.g. a larger
   `BAAI/bge-base-en-v1.5` for slightly better quality at more compute cost).
-- `GROQ_MODEL` — defaults to `llama-3.3-70b-versatile`. If Groq deprecates or
+- `GROQ_MODEL` — the main answer-writing model. If Groq deprecates or
   renames a model, just change this one line (or set the `GROQ_MODEL`
   environment variable) — check available models at
   https://console.groq.com/docs/models.
+- `ROUTER_MODEL` — the model used for the router's classification call,
+  separate from `GROQ_MODEL` in case you want to point it at something
+  smaller/cheaper/faster later. Defaults to the same model as `GROQ_MODEL`.
+- `RAG_DISTANCE_THRESHOLD` — the confidence cutoff described above.
 - `TOP_K` — how many chunks get retrieved per question.
+- `TAVILY_MAX_RESULTS` — how many web search results get pulled per question
+  on the "web" path.
 - The first time you run anything that loads the embedding model, it will
   download the model weights from HuggingFace (one-time, needs internet
   access). After that it's cached locally and works offline.

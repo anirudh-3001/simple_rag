@@ -3,10 +3,13 @@ app.py
 ------
 STEP 6: Streamlit frontend.
 
-A simple chat UI on top of the RAG pipeline:
-- Sidebar: upload PDFs (or use the ones already in data/) and ingest them.
-- Main area: ask questions in a chat interface, see answers with the
-  source PDF + page number each answer was grounded in.
+A chat UI on top of the LangGraph router (graph.py):
+- Sidebar: upload PDFs (or use the ones already in data/) and ingest them,
+  plus a status readout of what's configured (embedding model, Groq model,
+  web search availability, how many chunks are stored).
+- Main area: ask questions in a chat interface. Each answer shows which
+  path the router took (your documents / live web search / general
+  knowledge) plus the sources it was grounded in, when there are any.
 
 Run with:  streamlit run app.py
 """
@@ -15,28 +18,31 @@ import os
 import streamlit as st
 
 from config import config
-from rag_pipeline import RAGPipeline
+from graph import RAGRouterGraph
 
-st.set_page_config(page_title="PDF RAG Chat (Groq)", page_icon="📄", layout="wide")
+st.set_page_config(page_title="PDF RAG + Router Chat (Groq)", page_icon="📄", layout="wide")
+
+ROUTE_BADGES = {
+    "rag": "📚 Answered from your documents",
+    "web": "🌐 Answered from live web search",
+    "llm": "🤖 Answered from general knowledge",
+}
 
 
 # ----------------------------------------------------------------------
 # Cached / session resources
 # ----------------------------------------------------------------------
 @st.cache_resource(show_spinner="Loading embedding model & connecting to Groq...")
-def get_pipeline() -> RAGPipeline:
-    return RAGPipeline()
+def get_graph() -> RAGRouterGraph:
+    return RAGRouterGraph()
 
 
 if "messages" not in st.session_state:
-    st.session_state.messages = []  # list[{"role": ..., "content": ..., "sources": [...]}]
-
-if "ingested" not in st.session_state:
-    st.session_state.ingested = False
+    st.session_state.messages = []  # list[{"role", "content", "route", "route_reason", "sources"}]
 
 
 # ----------------------------------------------------------------------
-# Sidebar: ingestion controls
+# Sidebar: ingestion controls + system status
 # ----------------------------------------------------------------------
 with st.sidebar:
     st.header("📄 Documents")
@@ -68,10 +74,9 @@ with st.sidebar:
                 f.write(uploaded.getbuffer())
 
         try:
-            pipeline = get_pipeline()
+            router_graph = get_graph()
             with st.spinner("Loading PDFs, chunking, embedding, and storing in ChromaDB..."):
-                num_chunks = pipeline.ingest_directory(reset=reset_collection)
-            st.session_state.ingested = True
+                num_chunks = router_graph.pipeline.ingest_directory(reset=reset_collection)
             st.success(f"Ingested and stored {num_chunks} chunks from data/.")
         except FileNotFoundError:
             st.error(f"No PDFs found. Upload some above, or add them to: {config.DATA_DIR}")
@@ -79,21 +84,34 @@ with st.sidebar:
             st.error(f"Ingestion failed: {e}")
 
     st.divider()
+    st.subheader("⚙️ System status")
     st.caption(f"Embedding model: `{config.EMBEDDING_MODEL_NAME}`")
     st.caption(f"Groq model: `{config.GROQ_MODEL}`")
     try:
-        chunk_count = get_pipeline().vector_store.count()
-        st.caption(f"Chunks currently stored: **{chunk_count}**")
+        router_graph = get_graph()
+        st.caption(f"Chunks currently stored: **{router_graph.pipeline.vector_store.count()}**")
+        if router_graph.web_search.enabled:
+            st.caption("Web search (Tavily): ✅ enabled")
+        else:
+            st.caption("Web search (Tavily): ❌ disabled — add `TAVILY_API_KEY` to `.env` to enable")
     except Exception:
         pass
+
+    st.divider()
+    st.subheader("🧭 How routing works")
+    st.caption(
+        "Every question first gets checked against your documents. A strong match "
+        "answers straight from your PDFs. A weak/no match asks the router to choose "
+        "between a live web search and general knowledge."
+    )
 
 
 # ----------------------------------------------------------------------
 # Main area: chat interface
 # ----------------------------------------------------------------------
-st.title("📄 Chat with your PDFs (RAG + Groq)")
+st.title("📄 Chat with your PDFs — RAG + Web Search + LLM Router")
 st.caption(
-    "Recursive chunking → HuggingFace embeddings → ChromaDB retrieval → Groq LLM answer"
+    "LangGraph router: ChromaDB retrieval confidence decides RAG vs. Tavily web search vs. plain Groq LLM"
 )
 
 if not config.GROQ_API_KEY:
@@ -102,20 +120,27 @@ if not config.GROQ_API_KEY:
         "before asking questions."
     )
 
+
+def render_sources(sources: list[dict]) -> None:
+    if not sources:
+        return
+    with st.expander("Sources"):
+        for s in sources:
+            st.markdown(f"**{s['label']}**")
+            detail = s.get("detail", "")
+            st.caption(detail[:300] + ("..." if len(detail) > 300 else ""))
+
+
 # Replay chat history
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
+        if msg.get("route"):
+            st.caption(ROUTE_BADGES.get(msg["route"], msg["route"]))
         st.markdown(msg["content"])
-        if msg.get("sources"):
-            with st.expander("Sources"):
-                for s in msg["sources"]:
-                    src = s["metadata"].get("source", "unknown")
-                    page = s["metadata"].get("page", "?")
-                    st.markdown(f"**{src}** (page {page})")
-                    st.caption(s["content"][:300] + ("..." if len(s["content"]) > 300 else ""))
+        render_sources(msg.get("sources", []))
 
 # Chat input
-question = st.chat_input("Ask a question about your PDFs...")
+question = st.chat_input("Ask a question...")
 
 if question:
     st.session_state.messages.append({"role": "user", "content": question})
@@ -124,22 +149,25 @@ if question:
 
     with st.chat_message("assistant"):
         try:
-            pipeline = get_pipeline()
-            with st.spinner("Retrieving relevant chunks and generating answer..."):
-                result = pipeline.query(question)
+            router_graph = get_graph()
+            with st.spinner("Checking your documents, then routing to the right source..."):
+                result = router_graph.run(question)
+
+            route = result.get("route", "llm")
+            st.caption(ROUTE_BADGES.get(route, route))
+            if result.get("route_reason"):
+                st.caption(f"_{result['route_reason']}_")
+
             st.markdown(result["answer"])
-            if result["sources"]:
-                with st.expander("Sources"):
-                    for s in result["sources"]:
-                        src = s["metadata"].get("source", "unknown")
-                        page = s["metadata"].get("page", "?")
-                        st.markdown(f"**{src}** (page {page})")
-                        st.caption(
-                            s["content"][:300] + ("..." if len(s["content"]) > 300 else "")
-                        )
-            st.session_state.messages.append(
-                {"role": "assistant", "content": result["answer"], "sources": result["sources"]}
-            )
+            render_sources(result.get("sources", []))
+
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": result["answer"],
+                "route": route,
+                "route_reason": result.get("route_reason", ""),
+                "sources": result.get("sources", []),
+            })
         except Exception as e:
             error_msg = f"Something went wrong: {e}"
             st.error(error_msg)

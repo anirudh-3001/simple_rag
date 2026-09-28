@@ -55,12 +55,39 @@ class Config:
     # Groq LLM
     # ------------------------------------------------------------------
     GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
-    # Groq's current flagship general-purpose model. If Groq deprecates
-    # this model name in the future, just change it here -- nothing
-    # else in the codebase needs to know the model name.
+    # Groq's current flagship general-purpose model. Groq retires models
+    # fairly often (e.g. llama-3.3-70b-versatile was retired 2026-08-16) --
+    # if you ever hit a 404 "model_not_found" error, check
+    # https://console.groq.com/docs/models for the current list and just
+    # change this one line -- nothing else in the codebase needs to know
+    # the model name.
     GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
     GROQ_TEMPERATURE = 0.2
     GROQ_MAX_TOKENS = 1024
+
+    # ------------------------------------------------------------------
+    # LangGraph router (rag vs. web-search vs. plain-LLM)
+    # ------------------------------------------------------------------
+    # Model used for the router's classification call. Kept separate from
+    # GROQ_MODEL so you can point this at a smaller/cheaper/faster model
+    # later if you want -- classification doesn't need your biggest model.
+    ROUTER_MODEL = os.environ.get("ROUTER_MODEL", GROQ_MODEL)
+    ROUTER_TEMPERATURE = 0.0  # deterministic classification, not creative writing
+
+    # "Retrieve-then-decide" strategy: ChromaDB uses cosine *distance*
+    # (0 = identical meaning, larger = less related). If the best chunk
+    # found is closer than this threshold, we trust it and route straight
+    # to RAG without spending an extra LLM call on the routing decision.
+    # This is a reasonable starting point, not an empirically-tuned value --
+    # if RAG is being skipped for questions it should answer, raise this;
+    # if it's being used for questions your documents don't cover, lower it.
+    RAG_DISTANCE_THRESHOLD = 0.5
+
+    # ------------------------------------------------------------------
+    # Tavily (web search fallback)
+    # ------------------------------------------------------------------
+    TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "")
+    TAVILY_MAX_RESULTS = 4
 
 
 config = Config()
