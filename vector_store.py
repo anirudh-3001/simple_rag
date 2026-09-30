@@ -68,15 +68,27 @@ class ChromaVectorStore:
             metadatas=[self._clean_metadata(c.metadata) for c in chunks],
         )
 
-    def query(self, query_embedding: list[float], top_k: int = config.TOP_K) -> list[dict]:
+    def query(
+        self,
+        query_embedding: list[float],
+        top_k: int = config.TOP_K,
+        where: dict | None = None,
+    ) -> list[dict]:
         """
         Query the collection for the top_k most similar chunks to
         query_embedding. Returns a list of dicts with content, metadata,
         and distance, ordered from most to least similar.
+
+        `where` is an optional ChromaDB metadata filter (e.g.
+        {"candidate_name": "Anirudh Kulkarni"} or
+        {"candidate_name": {"$in": [...]}}) -- when given, only chunks
+        matching it are even considered, so a wrong-person chunk can never
+        be retrieved regardless of how similar its embedding looks.
         """
         results = self.collection.query(
             query_embeddings=[query_embedding],
             n_results=top_k,
+            where=where,
         )
 
         hits = []

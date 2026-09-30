@@ -43,6 +43,7 @@ class GraphState(TypedDict, total=False):
     question: str
     rag_hits: list[dict]
     best_distance: Optional[float]
+    matched_candidates: list[str]
     route: str
     route_reason: str
     answer: str
@@ -86,12 +87,16 @@ class RAGRouterGraph:
     # Nodes
     # ------------------------------------------------------------------
     def _retrieve_node(self, state: GraphState) -> dict:
-        hits = self.pipeline.retrieve(state["question"], top_k=config.TOP_K)
+        hits, matched_candidates = self.pipeline.retrieve_smart(state["question"], top_k=config.TOP_K)
         best_distance = hits[0]["distance"] if hits else None
-        return {"rag_hits": hits, "best_distance": best_distance}
+        return {"rag_hits": hits, "best_distance": best_distance, "matched_candidates": matched_candidates}
 
     def _router_node(self, state: GraphState) -> dict:
-        decision = self.router.decide(state["question"], state.get("best_distance"))
+        decision = self.router.decide(
+            state["question"],
+            state.get("best_distance"),
+            state.get("matched_candidates"),
+        )
         return {"route": decision["route"], "route_reason": decision["reason"]}
 
     def _rag_node(self, state: GraphState) -> dict:
@@ -105,13 +110,14 @@ class RAGRouterGraph:
 
         context = self.pipeline._build_context(hits)
         answer = self.pipeline._generate_answer(state["question"], context)
-        sources = [
-            {
-                "label": f"{h['metadata'].get('source', 'unknown')} (page {h['metadata'].get('page', '?')})",
+        sources = []
+        for h in hits:
+            candidate = h["metadata"].get("candidate_name")
+            who = f"{candidate} -- " if candidate and candidate != "Unknown" else ""
+            sources.append({
+                "label": f"{who}{h['metadata'].get('source', 'unknown')} (page {h['metadata'].get('page', '?')})",
                 "detail": h["content"],
-            }
-            for h in hits
-        ]
+            })
         return {"answer": answer, "sources": sources}
 
     def _web_node(self, state: GraphState) -> dict:

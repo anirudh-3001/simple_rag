@@ -76,6 +76,7 @@ app.py        → Streamlit chat UI on top of the router graph (upload PDFs,
 | `embedder.py` | `HuggingFaceEmbedder` — sentence-transformers embedding wrapper |
 | `vector_store.py` | `ChromaVectorStore` — ChromaDB persistence + similarity search |
 | `rag_pipeline.py` | `RAGPipeline` — retrieval + Groq answer generation for the RAG path |
+| `candidate_filter.py` | `CandidateRegistry` / `match_candidates` — identifies each document's owner and scopes retrieval by person, so different people's documents never get blended together |
 | `router.py` | `Router` — decides rag / web / llm per question ("retrieve-then-decide") |
 | `web_search.py` | `TavilySearch` — thin wrapper around the Tavily web search API |
 | `graph.py` | `RAGRouterGraph` — the LangGraph graph tying retrieve → router → {rag, web, llm} together |
@@ -154,6 +155,60 @@ tuned value for your specific documents — if you notice RAG being skipped
 for questions your PDFs actually answer, raise it; if plain questions are
 incorrectly routed to your documents, lower it.
 
+## Multiple people's documents in one collection (no more cross-contamination)
+
+If you ingest several different people's resumes/CVs (or any documents that
+are each "about" a different named person) into the same collection, plain
+similarity search has a real weakness: an embedding model measures *meaning*,
+not *identity*. Two different people's "Education: B.Tech, CGPA: 8.9" lines
+look almost identical to it. So a question like "what is Anirudh's CGPA?"
+could retrieve someone else's CGPA chunk instead — not because the LLM made
+something up, but because retrieval handed it the wrong person's fact with
+high confidence. That's the bug that was reported and this section fixes.
+
+The fix, all in `candidate_filter.py` plus small hooks in `rag_pipeline.py`
+and `router.py`:
+
+1. **At ingestion**, each unique source PDF is identified once (one cheap
+   Groq call, cached to `chroma_db/candidates.json` so it's never repeated)
+   and every chunk from that file is tagged with a `candidate_name` field.
+   If the LLM can't confidently extract a name, a distinct fallback name is
+   derived from the filename instead — so every document still ends up in
+   its own bucket even in the worst case; no two different files are ever
+   merged into the same identity.
+2. **At query time**, before any embedding search runs, the question is
+   checked locally (plain string matching, no LLM call, cannot fail) for a
+   known person's name. If it names someone, retrieval is scoped with a
+   ChromaDB metadata filter to *only* that person's chunks — a wrong-person
+   chunk is filtered out before similarity search even sees it, regardless
+   of how close its embedding looks. Naming two people (a comparison
+   question) scopes retrieval to the union of both. Naming nobody falls
+   back to plain search across everyone, with the system prompt instructed
+   to never blend facts across differently-named people and to answer
+   per-person, clearly labeled, when more than one shows up in the context.
+3. **The router** treats a named-person match as an even stronger signal
+   than retrieval distance — it routes straight to RAG, scoped to that
+   person, without spending an extra classifier call.
+
+You'll see this in the app as: a "🧑‍💼 People identified in your documents"
+list in the sidebar (so you can sanity-check names were extracted
+correctly), and a "🎯 Focused on: ..." caption under any answer where a
+question named someone.
+
+**Important:** chunks stored *before* this feature existed have no
+`candidate_name` metadata. Click **"Rebuild from scratch"** (the sidebar
+checkbox, on by default) the next time you ingest so every chunk gets
+re-tagged — otherwise old chunks won't be scoped correctly and could still
+surface across people.
+
+*(Why not LangSmith / LangChain's hosted tracing UI for this?* It would
+show you individual retrieval calls after the fact, but it needs its own
+account/API key and doesn't fix the underlying retrieval behavior — it's a
+debugger, not a cure. The sidebar list and the "Focused on" badge above give
+you the practical visibility — who the system knows about, and whether it
+locked onto someone for a given question — without adding another service
+to set up.)
+
 ## Notes / things you can tune (all in `config.py`)
 
 - `CHUNK_SIZE` / `CHUNK_OVERLAP` — bigger chunks give the LLM more context per
@@ -188,4 +243,5 @@ incorrectly routed to your documents, lower it.
 
 If you add/replace PDFs later, click **"Process / Ingest PDFs"** again with
 "Rebuild from scratch" checked (default) — this clears the old collection
-and re-embeds everything so stale chunks don't linger.
+(and the candidate-name registry described above) and re-embeds everything
+so stale chunks don't linger.

@@ -55,8 +55,33 @@ class Router:
         self.groq_client = groq_client
         self.web_search_enabled = web_search_enabled
 
-    def decide(self, question: str, best_distance: float | None) -> dict:
-        """Returns {"route": "rag" | "web" | "llm", "reason": str}."""
+    def decide(
+        self,
+        question: str,
+        best_distance: float | None,
+        matched_candidates: list[str] | None = None,
+    ) -> dict:
+        """Returns {"route": "rag" | "web" | "llm", "reason": str}.
+
+        `matched_candidates`: names of known document-owners the question
+        appears to be about (see candidate_filter.match_candidates). A
+        named-person match is treated as an even stronger signal than
+        embedding distance -- if the question names someone whose document
+        you've ingested, it's almost certainly meant to be answered from
+        their document, so this short-circuits straight to "rag" without
+        even checking the distance threshold or spending a classifier call.
+        """
+        if matched_candidates:
+            return {
+                "route": "rag",
+                "reason": (
+                    f"Question names {', '.join(matched_candidates)}, who "
+                    f"{'is' if len(matched_candidates) == 1 else 'are'} in your ingested "
+                    f"documents -- answering from your PDFs, scoped to just "
+                    f"{'them' if len(matched_candidates) > 1 else 'that person'}."
+                ),
+            }
+
         if best_distance is not None and best_distance <= config.RAG_DISTANCE_THRESHOLD:
             return {
                 "route": "rag",

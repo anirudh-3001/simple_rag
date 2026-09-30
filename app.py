@@ -94,6 +94,20 @@ with st.sidebar:
             st.caption("Web search (Tavily): ✅ enabled")
         else:
             st.caption("Web search (Tavily): ❌ disabled — add `TAVILY_API_KEY` to `.env` to enable")
+
+        known_names = router_graph.pipeline.candidates.known_names()
+        st.divider()
+        st.subheader("🧑‍💼 People identified in your documents")
+        if known_names:
+            st.caption(
+                "Questions naming any of these people are answered ONLY from "
+                "that person's document — this is what keeps different people's "
+                "resumes/CVs from getting blended together."
+            )
+            for n in known_names:
+                st.text(f"  • {n}")
+        else:
+            st.caption("None yet — ingest some PDFs first.")
     except Exception:
         pass
 
@@ -136,6 +150,8 @@ for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         if msg.get("route"):
             st.caption(ROUTE_BADGES.get(msg["route"], msg["route"]))
+        if msg.get("matched_candidates"):
+            st.caption(f"🎯 Focused on: {', '.join(msg['matched_candidates'])}")
         st.markdown(msg["content"])
         render_sources(msg.get("sources", []))
 
@@ -157,6 +173,8 @@ if question:
             st.caption(ROUTE_BADGES.get(route, route))
             if result.get("route_reason"):
                 st.caption(f"_{result['route_reason']}_")
+            if result.get("matched_candidates"):
+                st.caption(f"🎯 Focused on: {', '.join(result['matched_candidates'])}")
 
             st.markdown(result["answer"])
             render_sources(result.get("sources", []))
@@ -167,6 +185,7 @@ if question:
                 "route": route,
                 "route_reason": result.get("route_reason", ""),
                 "sources": result.get("sources", []),
+                "matched_candidates": result.get("matched_candidates", []),
             })
         except Exception as e:
             error_msg = f"Something went wrong: {e}"

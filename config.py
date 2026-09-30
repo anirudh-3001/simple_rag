@@ -23,6 +23,10 @@ class Config:
         os.path.dirname(os.path.abspath(__file__)), "chroma_db"
     )
     COLLECTION_NAME = "pdf_rag_collection"
+    # Per-source "who is this document about" cache -- see candidate_filter.py.
+    # Kept alongside the ChromaDB persist dir so a "rebuild from scratch"
+    # can wipe both together and never drift out of sync with each other.
+    CANDIDATES_FILE = os.path.join(CHROMA_PERSIST_DIR, "candidates.json")
 
     # ------------------------------------------------------------------
     # Chunking (recursive character splitting)
