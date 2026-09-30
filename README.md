@@ -18,11 +18,11 @@ easy to read, test, and swap out.
                          └───────┬───────┘
                                  ▼
                          ┌───────────────┐
-                         │    router     │   "retrieve-then-decide":
-                         │               │   strong doc match → rag
-                         └───────┬───────┘   weak/no match → ask an LLM
-                    ┌────────────┼────────────┐   classifier: web or llm
-                    ▼            ▼            ▼
+                         │    router     │   named person in question → rag
+                         │               │   (exact match, no LLM call)
+                         └───────┬───────┘   otherwise → one classifier call,
+                    ┌────────────┼────────────┐  shown the actual retrieved
+                    ▼            ▼            ▼  text, picks rag / web / llm
                ┌────────┐   ┌────────┐   ┌────────┐
                │  rag   │   │  web   │   │  llm   │
                │ your   │   │ Tavily │   │ Groq,  │
@@ -135,25 +135,38 @@ runs a few sample questions through the full router graph, printing which
 route each one took and the answer — good for confirming everything works
 end to end without opening a browser.
 
-## How the router decides (the "retrieve-then-decide" strategy)
+## How the router decides
 
 1. Every question always runs a ChromaDB similarity search first — this is
    cheap, so there's no reason to skip it.
-2. If the single closest chunk's distance is at or below
-   `config.RAG_DISTANCE_THRESHOLD` (default `0.5`), the router trusts that
-   match and routes straight to RAG. No extra LLM call spent deciding —
-   the common case (a question about your documents) stays fast.
-3. If the match is weak or there's no match at all, one small, deterministic
-   (`temperature=0`) Groq call classifies the question: does it need a live
-   web search (news, prices, current events, specific facts) or is it
-   general-knowledge/conversational/reasoning (routes to plain LLM)?
+2. If the question names a person already identified in your ingested
+   documents (see the candidate-scoping section below), the router trusts
+   that exact match and routes straight to RAG, scoped to that person. No
+   LLM call needed — this is a deterministic string match, not a guess.
+3. Otherwise, one small, deterministic (`temperature=0`) Groq call decides
+   the route — **every time**, not just for "unclear" cases. Critically,
+   that call is shown the actual text of the single closest chunk ChromaDB
+   found (plus its distance, as a weak hint), and is asked: does this
+   excerpt's real content answer the question? If yes → RAG. If no, does
+   the question need a live web search (news, prices, current events,
+   specific facts) → web. Otherwise (general knowledge, casual
+   conversation, reasoning) → plain LLM.
 4. If the classifier picks "web" but no `TAVILY_API_KEY` is configured, the
    router gracefully falls back to the LLM path instead of erroring out.
 
-`RAG_DISTANCE_THRESHOLD` is a reasonable starting point, not an empirically
-tuned value for your specific documents — if you notice RAG being skipped
-for questions your PDFs actually answer, raise it; if plain questions are
-incorrectly routed to your documents, lower it.
+**Why not a raw distance-number threshold?** An earlier version of this
+router tried exactly that: skip the classifier call whenever ChromaDB's
+top match was numerically closer than a fixed cutoff. That turned out to
+be unreliable — with only a handful of PDFs in the collection, *something*
+is always "the closest chunk", and small embedding models can report a
+misleadingly small distance for completely unrelated text. That's what
+caused totally unrelated questions (a casual "hey, how are you?", or a
+news query Tavily should have handled) to get routed straight to RAG and
+never reach the web/LLM logic at all. The fix was to stop trusting the
+distance number by itself and always let the classifier look at the
+actual retrieved content before deciding — one extra fast Groq call per
+question, in exchange for routing that's actually correct instead of
+occasionally confidently wrong.
 
 ## Multiple people's documents in one collection (no more cross-contamination)
 
@@ -227,7 +240,9 @@ to set up.)
 - `ROUTER_MODEL` — the model used for the router's classification call,
   separate from `GROQ_MODEL` in case you want to point it at something
   smaller/cheaper/faster later. Defaults to the same model as `GROQ_MODEL`.
-- `RAG_DISTANCE_THRESHOLD` — the confidence cutoff described above.
+  This call now runs on every question (see "How the router decides"
+  above), so if you ever want to trade a little accuracy for speed/cost,
+  this is the knob to point at a smaller model.
 - `TOP_K` — how many chunks get retrieved per question.
 - `TAVILY_MAX_RESULTS` — how many web search results get pulled per question
   on the "web" path.

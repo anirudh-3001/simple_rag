@@ -94,7 +94,7 @@ class RAGRouterGraph:
     def _router_node(self, state: GraphState) -> dict:
         decision = self.router.decide(
             state["question"],
-            state.get("best_distance"),
+            state.get("rag_hits"),
             state.get("matched_candidates"),
         )
         return {"route": decision["route"], "route_reason": decision["reason"]}

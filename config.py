@@ -78,14 +78,14 @@ class Config:
     ROUTER_MODEL = os.environ.get("ROUTER_MODEL", GROQ_MODEL)
     ROUTER_TEMPERATURE = 0.0  # deterministic classification, not creative writing
 
-    # "Retrieve-then-decide" strategy: ChromaDB uses cosine *distance*
-    # (0 = identical meaning, larger = less related). If the best chunk
-    # found is closer than this threshold, we trust it and route straight
-    # to RAG without spending an extra LLM call on the routing decision.
-    # This is a reasonable starting point, not an empirically-tuned value --
-    # if RAG is being skipped for questions it should answer, raise this;
-    # if it's being used for questions your documents don't cover, lower it.
-    RAG_DISTANCE_THRESHOLD = 0.5
+    # NOTE: there used to be a RAG_DISTANCE_THRESHOLD here that let the
+    # router skip the classifier call whenever ChromaDB's raw distance
+    # number looked "close enough". That was removed -- with only a
+    # handful of PDFs in the collection, a small distance number does NOT
+    # reliably mean the content is actually relevant (see router.py's
+    # module docstring), and it caused unrelated questions to get routed
+    # straight to RAG. The router now always asks a classifier that's
+    # shown the actual retrieved text, not just a distance number.
 
     # ------------------------------------------------------------------
     # Tavily (web search fallback)
