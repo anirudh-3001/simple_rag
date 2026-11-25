@@ -16,9 +16,12 @@ Run with:  streamlit run app.py
 
 import os
 import streamlit as st
+import streamlit.components.v1 as components
 
 from config import config
 from graph import RAGRouterGraph
+from flow_diagram import build_flow_html
+from guardrails import describe
 
 st.set_page_config(page_title="PDF RAG + Router Chat (Groq)", page_icon="📄", layout="wide")
 
@@ -26,6 +29,8 @@ ROUTE_BADGES = {
     "rag": "📚 Answered from your documents",
     "web": "🌐 Answered from live web search",
     "llm": "🤖 Answered from general knowledge",
+    "trends": "📈 Answered by the Insurance Trend Analyzer",
+    "blocked": "🛡️ Blocked by the PII guardrail",
 }
 
 
@@ -92,8 +97,10 @@ with st.sidebar:
         st.caption(f"Chunks currently stored: **{router_graph.pipeline.vector_store.count()}**")
         if router_graph.web_search.enabled:
             st.caption("Web search (Tavily): ✅ enabled")
+            st.caption("Insurance trends: ✅ live (Tavily news + reddit)")
         else:
             st.caption("Web search (Tavily): ❌ disabled — add `TAVILY_API_KEY` to `.env` to enable")
+            st.caption("Insurance trends: ⚠️ offline sample dataset (no Tavily key)")
 
         known_names = router_graph.pipeline.candidates.known_names()
         st.divider()
@@ -112,20 +119,29 @@ with st.sidebar:
         pass
 
     st.divider()
+    st.subheader("🛡️ PII guardrails")
+    if config.GUARDRAILS_ENABLED:
+        st.caption("Questions: " + ", ".join(f"{k} → {v}" for k, v in config.PII_INPUT_RULES.items()))
+        st.caption("Answers: " + ", ".join(f"{k} → {v}" for k, v in config.PII_OUTPUT_RULES.items()))
+    else:
+        st.caption("Off (GUARDRAILS_ENABLED=false)")
+
+    st.divider()
     st.subheader("🧭 How routing works")
     st.caption(
-        "Every question first gets checked against your documents. A strong match "
-        "answers straight from your PDFs. A weak/no match asks the router to choose "
-        "between a live web search and general knowledge."
+        "Every question first gets checked against your documents. The router then "
+        "picks one of four paths: your PDFs, a live web search, general knowledge, or "
+        "the Insurance Trend Analyzer (for questions about what's trending in insurance)."
     )
 
 
 # ----------------------------------------------------------------------
 # Main area: chat interface
 # ----------------------------------------------------------------------
-st.title("📄 Chat with your PDFs — RAG + Web Search + LLM Router")
+st.title("📄 Chat with your PDFs — RAG + Web Search + LLM + Insurance Trends")
 st.caption(
-    "LangGraph router: ChromaDB retrieval confidence decides RAG vs. Tavily web search vs. plain Groq LLM"
+    "LangGraph router: a Groq classifier picks your documents (RAG), Tavily web search, "
+    "plain Groq LLM, or the Insurance Trend Analyzer"
 )
 
 if not config.GROQ_API_KEY:
@@ -145,8 +161,26 @@ def render_sources(sources: list[dict]) -> None:
             st.caption(detail[:300] + ("..." if len(detail) > 300 else ""))
 
 
+def render_flow_diagram(question: str, msg_or_result: dict, key: str) -> None:
+    """
+    The 'node by node, live' view for demoing the pipeline: exactly which
+    boxes a single message travelled through, labeled with that question's
+    real numbers (not a generic static diagram). See flow_diagram.py.
+    """
+    with st.expander("🔀 See how this question was routed (node-by-node)"):
+        html = build_flow_html(
+            question=question,
+            rag_hits_count=msg_or_result.get("rag_hits_count", 0),
+            best_distance=msg_or_result.get("best_distance"),
+            matched_candidates=msg_or_result.get("matched_candidates") or [],
+            route=msg_or_result.get("route", "llm"),
+            route_reason=msg_or_result.get("route_reason", ""),
+        )
+        components.html(html, height=280, scrolling=True)
+
+
 # Replay chat history
-for msg in st.session_state.messages:
+for i, msg in enumerate(st.session_state.messages):
     with st.chat_message(msg["role"]):
         if msg.get("route"):
             st.caption(ROUTE_BADGES.get(msg["route"], msg["route"]))
@@ -154,6 +188,8 @@ for msg in st.session_state.messages:
             st.caption(f"🎯 Focused on: {', '.join(msg['matched_candidates'])}")
         st.markdown(msg["content"])
         render_sources(msg.get("sources", []))
+        if msg.get("route") and msg["route"] != "blocked":
+            render_flow_diagram(msg.get("question", ""), msg, key=f"flow_{i}")
 
 # Chat input
 question = st.chat_input("Ask a question...")
@@ -166,8 +202,59 @@ if question:
     with st.chat_message("assistant"):
         try:
             router_graph = get_graph()
-            with st.spinner("Checking your documents, then routing to the right source..."):
-                result = router_graph.run(question)
+
+            # Live, node-by-node trace: st.status() streams a line for each
+            # node the MOMENT it actually finishes (via graph.run_streaming(),
+            # which wraps LangGraph's own execution stream) -- not a fixed
+            # spinner, and not a simulated delay. If a node genuinely takes
+            # longer, that's exactly when its line appears.
+            result: dict = {"question": question}
+            with st.status("Processing your question...", expanded=True) as status:
+                for node_name, update in router_graph.run_streaming(question):
+                    result.update(update)
+
+                    if node_name == "input_guard":
+                        found = update.get("guard_input") or []
+                        if update.get("guard_blocked"):
+                            st.write(f"🛡️ **Input guard** — {describe(found)}: question not processed")
+                        elif found:
+                            st.write(f"🛡️ **Input guard** — {describe(found)} before sending anywhere")
+                        else:
+                            st.write("🛡️ **Input guard** — no personal data found")
+
+                    elif node_name == "output_guard":
+                        found = update.get("guard_output") or []
+                        st.write("🛡️ **Output guard** — " + (f"{describe(found)} in the answer"
+                                                             if found else "answer checked, nothing to hide"))
+
+                    elif node_name == "retrieve":
+                        n = len(update.get("rag_hits") or [])
+                        line = f"🔍 **Retrieve** — searched your documents, found {n} chunk(s)"
+                        if update.get("best_distance") is not None:
+                            line += f" (closest distance {update['best_distance']:.3f})"
+                        if update.get("matched_candidates"):
+                            line += f" — 🎯 named: {', '.join(update['matched_candidates'])}"
+                        st.write(line)
+
+                    elif node_name == "router":
+                        badge = ROUTE_BADGES.get(update.get("route", "llm"), update.get("route", ""))
+                        st.write(f"🧭 **Router** — decided: {badge}")
+                        if update.get("route_reason"):
+                            st.caption(update["route_reason"])
+
+                    elif node_name in ("rag", "web", "llm", "trends"):
+                        node_titles = {
+                            "rag": "📚 **RAG** — generating from your documents",
+                            "web": "🌐 **Web Search** — searching + generating",
+                            "llm": "🤖 **LLM** — generating from general knowledge",
+                            "trends": "📈 **Trend Analyzer** — collected content, clustered it into "
+                                      f"{len(update.get('trends') or [])} trend(s), wrote the answer",
+                        }
+                        st.write(node_titles[node_name] + " ✅")
+                        if node_name == "trends" and update.get("trend_data_source"):
+                            st.caption(f"Data: {update['trend_data_source']}")
+
+                status.update(label="Done", state="complete", expanded=False)
 
             route = result.get("route", "llm")
             st.caption(ROUTE_BADGES.get(route, route))
@@ -179,6 +266,21 @@ if question:
             st.markdown(result["answer"])
             render_sources(result.get("sources", []))
 
+            rag_hits_count = len(result.get("rag_hits") or [])
+            best_distance = result.get("best_distance")
+            if route != "blocked":  # nothing was routed, so there is no flow to draw
+                render_flow_diagram(
+                    question,
+                    {
+                        "rag_hits_count": rag_hits_count,
+                        "best_distance": best_distance,
+                        "matched_candidates": result.get("matched_candidates", []),
+                        "route": route,
+                        "route_reason": result.get("route_reason", ""),
+                    },
+                    key="flow_live",
+                )
+
             st.session_state.messages.append({
                 "role": "assistant",
                 "content": result["answer"],
@@ -186,6 +288,9 @@ if question:
                 "route_reason": result.get("route_reason", ""),
                 "sources": result.get("sources", []),
                 "matched_candidates": result.get("matched_candidates", []),
+                "question": question,
+                "rag_hits_count": rag_hits_count,
+                "best_distance": best_distance,
             })
         except Exception as e:
             error_msg = f"Something went wrong: {e}"

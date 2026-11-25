@@ -113,7 +113,20 @@ class CandidateRegistry:
                     {"role": "user", "content": IDENTIFY_PROMPT + sample_text[:1500]},
                 ],
                 temperature=0.0,
-                max_tokens=30,
+                # NOTE: 200, not a tiny number like 30. GROQ_MODEL defaults to
+                # openai/gpt-oss-120b, a REASONING model -- by default it spends
+                # tokens on an internal reasoning pass before writing the final
+                # answer, and those reasoning tokens count against max_tokens.
+                # With max_tokens=30 the reasoning pass alone ate the entire
+                # budget and `content` came back completely EMPTY (confirmed by
+                # testing against a real resume: extraction was perfect, the
+                # name was right there, but the response had nothing in it).
+                # extra_body's reasoning_effort/include_reasoning tell the model
+                # to skip that overhead for this trivial extraction, and the
+                # bigger max_tokens is a safety margin in case a future model
+                # swap doesn't honor those fields.
+                max_tokens=200,
+                extra_body={"reasoning_effort": "low", "include_reasoning": False},
             )
             raw = (response.choices[0].message.content or "").strip()
         except Exception:

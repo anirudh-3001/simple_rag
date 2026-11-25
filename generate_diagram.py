@@ -14,7 +14,13 @@ credentials.
 Run with:  python generate_diagram.py
 """
 
+import os
 from unittest.mock import MagicMock, patch
+
+# Only needed so RAGPipeline's own "is a key configured?" check passes --
+# the actual Groq class is mocked below, so this placeholder value is never
+# sent anywhere or used to call a real API.
+os.environ.setdefault("GROQ_API_KEY", "diagram-only-placeholder-not-a-real-key")
 
 import embedder as embedder_module
 

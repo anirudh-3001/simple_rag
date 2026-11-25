@@ -7,3 +7,8 @@ streamlit==1.40.2
 python-dotenv==1.0.1
 langgraph==1.2.12
 tavily-python==0.8.4
+Pillow==11.3.0
+# Insurance Trend Analyzer (insurance_trends/ package, the "trends" route)
+scikit-learn==1.9.1
+emoji==2.16.0
+PyYAML==6.0.3

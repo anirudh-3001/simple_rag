@@ -93,5 +93,54 @@ class Config:
     TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "")
     TAVILY_MAX_RESULTS = 4
 
+    # ------------------------------------------------------------------
+    # PII guardrails (see guardrails.py). Strategies: redact / mask / hash / block / keep
+    # ------------------------------------------------------------------
+    GUARDRAILS_ENABLED = os.environ.get("GUARDRAILS_ENABLED", "true").lower() != "false"
+    # Applied to the QUESTION before it reaches ChromaDB, Groq or Tavily.
+    PII_INPUT_RULES = {
+        "credit_card": "block",   # refuse the question outright
+        "aadhaar": "block",
+        "pan": "redact",
+        "email": "redact",
+        "phone": "redact",
+        "ip": "redact",
+    }
+    # Applied to every ANSWER and its sources before they are shown.
+    # Your PDFs (e.g. resumes) contain contact details: set "email"/"phone" to
+    # "keep" if your users are allowed to see them in full.
+    PII_OUTPUT_RULES = {
+        "credit_card": "mask",    # ****-****-****-1234
+        "aadhaar": "mask",        # XXXX XXXX 1234
+        "pan": "mask",            # ******234F
+        "email": "mask",          # a***@domain.com
+        "phone": "mask",          # ******3210
+    }
+
+    # ------------------------------------------------------------------
+    # Insurance trend analyzer (the "trends" route; see trend_node.py)
+    # ------------------------------------------------------------------
+    # Searches Tavily runs to collect fresh insurance content. Each costs 1 Tavily
+    # credit (free plan: 1,000/month). One trends question = these 8 searches
+    # + the user's own question + 1 reddit.com search = 10 credits (~100 questions/month).
+    TRENDS_QUERIES = [
+        "health insurance claim rejected complaints",
+        "insurance premium hike renewal",
+        "insurance scam fraud OTP mis-selling",
+        "IRDAI insurance new rules circular",
+        "insurtech AI insurance claims app",
+        "new term insurance health insurance plan launch",
+        "floods cyclone insurance claims",
+        "insurance company ad campaign brand ambassador",
+    ]
+    TRENDS_RESULTS_PER_QUERY = 10       # Tavily max is 20
+    TRENDS_TIME_RANGE = "month"         # day / week / month / year
+    TRENDS_INCLUDE_REDDIT = True        # one extra search restricted to reddit.com (closest to social posts)
+    TRENDS_WINDOW = "7d"                # growth = last 7 days vs the 7 days before
+    TRENDS_MIN_POSTS = 8                # fewer usable results than this -> fall back to the mock dataset
+    # "rule-based": one Groq call writes the chat answer from the trend report (fast).
+    # "groq": also let Groq write each trend's headline/summary (1 extra call per trend, slower).
+    TRENDS_ENGINE = os.environ.get("TRENDS_ENGINE", "rule-based")
+
 
 config = Config()

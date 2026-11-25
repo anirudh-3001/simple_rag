@@ -1,9 +1,10 @@
-# PDF Assistant — RAG + Web Search + LLM Router (Groq + ChromaDB + LangGraph)
+# PDF Assistant — RAG + Web Search + LLM + Insurance Trends Router (Groq + ChromaDB + LangGraph)
 
 A modular question-answering system that routes every question to the right
-source: your own PDF documents (RAG), a live web search (Tavily), or the
-LLM's own general knowledge — decided automatically per question by a
-LangGraph router. Built as separate, single-purpose files so each stage is
+source: your own PDF documents (RAG), a live web search (Tavily), the
+LLM's own general knowledge, or the Insurance Trend Analyzer (what's trending
+in insurance, built on fresh Tavily results) — decided automatically per
+question by a LangGraph router. Built as separate, single-purpose files so each stage is
 easy to read, test, and swap out.
 
 ## How a question gets answered
@@ -11,6 +12,10 @@ easy to read, test, and swap out.
 ```
                               question
                                  │
+                                 ▼
+                         ┌───────────────┐   PII guardrail: redacts emails/phones/PAN,
+                         │  input_guard  │   blocks card/Aadhaar numbers (→ END)
+                         └───────┬───────┘
                                  ▼
                          ┌───────────────┐
                          │   retrieve    │   ChromaDB similarity search
@@ -21,14 +26,19 @@ easy to read, test, and swap out.
                          │    router     │   named person in question → rag
                          │               │   (exact match, no LLM call)
                          └───────┬───────┘   otherwise → one classifier call,
-                    ┌────────────┼────────────┐  shown the actual retrieved
-                    ▼            ▼            ▼  text, picks rag / web / llm
-               ┌────────┐   ┌────────┐   ┌────────┐
-               │  rag   │   │  web   │   │  llm   │
-               │ your   │   │ Tavily │   │ Groq,  │
-               │ PDFs   │   │ search │   │ no ctx │
-               └───┬────┘   └───┬────┘   └───┬────┘
-                    └────────────┼────────────┘
+          ┌─────────────┬────────┴─────┬─────────────┐  shown the actual retrieved
+          ▼             ▼              ▼             ▼  text, picks rag / web / llm / trends
+     ┌────────┐    ┌────────┐     ┌────────┐    ┌──────────┐
+     │  rag   │    │  web   │     │  llm   │    │  trends  │
+     │ your   │    │ Tavily │     │ Groq,  │    │ Tavily → │
+     │ PDFs   │    │ search │     │ no ctx │    │ insurance│
+     └───┬────┘    └───┬────┘     └───┬────┘    │ analyzer │
+         │             │              │         └────┬─────┘
+          └─────────────┴───────┬──────┴──────────────┘
+                                 ▼
+                         ┌───────────────┐   PII guardrail: masks personal data
+                         │ output_guard  │   in the answer and its sources
+                         └───────┬───────┘
                                  ▼
                               answer
 ```
@@ -77,10 +87,16 @@ app.py        → Streamlit chat UI on top of the router graph (upload PDFs,
 | `vector_store.py` | `ChromaVectorStore` — ChromaDB persistence + similarity search |
 | `rag_pipeline.py` | `RAGPipeline` — retrieval + Groq answer generation for the RAG path |
 | `candidate_filter.py` | `CandidateRegistry` / `match_candidates` — identifies each document's owner and scopes retrieval by person, so different people's documents never get blended together |
-| `router.py` | `Router` — decides rag / web / llm per question ("retrieve-then-decide") |
+| `router.py` | `Router` — decides rag / web / llm / trends per question ("retrieve-then-decide") |
 | `web_search.py` | `TavilySearch` — thin wrapper around the Tavily web search API |
-| `graph.py` | `RAGRouterGraph` — the LangGraph graph tying retrieve → router → {rag, web, llm} together |
+| `graph.py` | `RAGRouterGraph` — the LangGraph graph tying retrieve → router → {rag, web, llm, trends} together |
+| `guardrails.py` | PII guardrails: detectors (email, card, Aadhaar, PAN, phone, IP) and strategies (redact / mask / hash / block), used by the `input_guard` and `output_guard` nodes |
+| `trend_node.py` | `TrendAnalyzer` — the "trends" path: Tavily news/reddit results → Insurance Trend Analyzer → one Groq-written answer + trend table |
+| `insurance_trends/` | The Insurance Trend Analyzer pipeline (from github.com/anirudh-3001/trend), packaged for this project: clustering, OKF rulebook (`knowledge_bundle/`), risk engine, 381-post sample dataset |
+| `tests/` | Offline tests for the 4-way router, the trends node and the graph (`python -m pytest tests -q`; no keys or network needed) |
 | `generate_diagram.py` | Prints the current graph's Mermaid diagram source (regenerate anytime the graph changes) |
+| `view_graph.py` | Renders the compiled graph (`START → retrieve → router → {rag/web/llm/trends} → END`) as an actual PNG picture — the standard LangGraph `IPython.display` way, with an automatic offline fallback if that needs internet it can't get |
+| `flow_diagram.py` | Builds the per-question "which node did this go to" node-by-node diagram (see the app's "🔀 See how this question was routed" expander) |
 | `app.py` | Streamlit frontend — chat UI with a per-answer routing badge |
 
 Every file also has a small `if __name__ == "__main__":` block at the
@@ -126,6 +142,60 @@ box. Each answer shows a small badge (📚 documents / 🌐 web search /
 🤖 general knowledge) telling you which path answered it, plus the reason
 the router chose that path.
 
+**Watching it happen live, node by node:** while a question is being
+answered, an expanded "Processing your question..." status box shows each
+node the MOMENT it actually finishes — 🔍 Retrieve (with the real chunk
+count and distance), then 🧭 Router (with its real decision and reason),
+then whichever of 📚/🌐/🤖 actually ran. This isn't a fake delay or a
+pre-scripted animation — it's built on `graph.py`'s `run_streaming()`,
+which wraps LangGraph's own `.stream(..., stream_mode="updates")`, so the
+UI is reacting to the graph's real execution as it happens. If a step
+genuinely takes longer (e.g. a slow web search), that's exactly when its
+line appears.
+
+**Demoing the routing to someone else (e.g. your manager):** click **"🔀
+See how this question was routed (node-by-node)"** under any answer. It
+draws a small diagram — Question → Retrieve → Router → (RAG / Web / LLM,
+only the one actually taken lit up green, the other two dimmed and marked
+"not taken") → Final Answer — labeled with that exact question's real
+numbers (how many chunks were retrieved, the router's actual reason,
+which person's name it matched if any). It's built fresh per question in
+`flow_diagram.py`, and it's plain HTML/CSS with no external script or
+internet dependency (unlike `generate_diagram.py`'s Mermaid output), so
+it renders reliably even on a locked-down network — worth knowing if
+you're demoing live and don't want a diagram that depends on reaching a
+CDN at the wrong moment.
+
+**Getting a single static picture of the whole architecture (e.g. to drop
+into a slide or email, not just demo live in-app):**
+```bash
+python view_graph.py
+```
+This is the standard LangGraph pattern you've probably seen in
+tutorials — ask the actual compiled graph object to draw itself:
+```python
+from IPython.display import Image, display
+from generate_diagram import _graph          # the real, already-compiled graph
+display(Image(_graph.compiled.get_graph().draw_mermaid_png()))
+```
+`StateGraph`, `START`, and `END` are the real objects `graph.py` builds
+the graph from (see `graph.py`'s `_build_graph()`) — this isn't a
+redrawn approximation, it's LangGraph introspecting its own compiled
+graph. Run that snippet inside a Jupyter/IPython notebook and the
+picture appears inline in the cell, which is a nice way to run one cell
+live in front of someone.
+
+The catch: `draw_mermaid_png()` asks a remote service (mermaid.ink) to
+actually render the PNG, so it needs outbound internet access — on a
+locked-down corporate network (the kind that already intercepted your
+pip/HuggingFace downloads earlier) this can simply fail. `view_graph.py`
+handles that automatically: it tries the real LangGraph renderer first,
+and if that fails, it falls back to drawing the identical shape (same
+nodes, same edges, same START/END) itself using Pillow — no internet, no
+CDN, always works. Either way you get `graph_diagram.png` in this folder,
+and it also calls `IPython.display` for you if you happen to run it
+inside a notebook.
+
 **Option B — command line, no UI:**
 ```bash
 python graph.py
@@ -167,6 +237,69 @@ distance number by itself and always let the classifier look at the
 actual retrieved content before deciding — one extra fast Groq call per
 question, in exchange for routing that's actually correct instead of
 occasionally confidently wrong.
+
+## The insurance trends route
+
+Questions about **what's happening in the insurance market** ("what's trending in
+insurance?", "any insurance scams going around?", "are people complaining about
+premium hikes?", "which insurance topics are risky for a campaign?") go to the
+`trends` node:
+
+1. **Collect** — Tavily news searches over the last month for the question itself plus
+   8 insurance topics (`TRENDS_QUERIES` in `config.py`), and one search restricted to
+   reddit.com. Each result becomes a "post": title + snippet, publish date, relevance
+   score. About 10 Tavily credits per question (free plan: 1,000/month).
+2. **Analyze** — the Insurance Trend Analyzer (`insurance_trends/`) cleans the texts,
+   drops off-topic ones, scores sentiment, groups similar items (TF-IDF + KMeans), and
+   labels each group with a category and compliance risk (HIGH / MEDIUM / LOW / NONE)
+   from its rulebook in `insurance_trends/knowledge_bundle/`. Growth = last 7 days vs
+   the 7 days before.
+3. **Answer** — one Groq call answers the user's question from that trend report only,
+   flags HIGH-risk trends as "do not use in campaigns", and a trend table is appended.
+   Sources list the articles behind the top trends.
+
+No `TAVILY_API_KEY`, or fewer than 8 usable results → the analysis runs on the 381-post
+sample dataset instead, and the answer says so. If Groq fails, a plain summary + table is
+shown. The node never crashes the chat.
+
+**Good to know:** Tavily returns web/news articles (and reddit threads), not a social media
+firehose, so "volume" means *articles found*, not *people posting*. Set
+`TRENDS_ENGINE=groq` in `.env` to also have Groq write each trend's headline (slower:
+one extra Groq call per trend).
+
+## PII guardrails
+
+Two extra nodes protect personal data on every question:
+
+- **`input_guard`** (first node) cleans the question **before** it reaches ChromaDB, Groq or
+  Tavily. Card and Aadhaar numbers stop the run with a polite refusal (`blocked → END`); emails,
+  phone numbers, PAN and IP addresses are replaced with `[REDACTED_EMAIL]` etc.
+- **`output_guard`** (last node, after rag / web / llm / trends) masks personal data in the
+  answer and its sources: `r***@example.com`, `******3210`, `****-****-****-1234`,
+  `XXXX XXXX 1234`.
+
+| Type | Detection | Question (default) | Answer (default) |
+|---|---|---|---|
+| credit_card | 13–19 digits, **Luhn** checksum | block | mask |
+| aadhaar | 12 digits, **Verhoeff** checksum | block | mask |
+| pan | `AAAAA9999A` format | redact | mask |
+| email | standard address format | redact | mask |
+| phone | Indian mobile, or `+country code` numbers | redact | mask |
+| ip | valid IPv4 | redact | (not checked) |
+
+The checksums keep false positives low: amounts, dates, policy numbers and random 12/16-digit
+IDs are not flagged. Change the rules in `config.py` (`PII_INPUT_RULES`, `PII_OUTPUT_RULES`):
+each type takes `redact`, `mask`, `hash` (`<email:5f2a9c1b>`, same input → same hash),
+`block` or `keep`. **Your PDFs include resumes with contact details:** if your users should see
+those in full, set `"email": "keep"` and `"phone": "keep"` in `PII_OUTPUT_RULES`. Turn everything
+off with `GUARDRAILS_ENABLED=false` in `.env`.
+
+The strategy names mirror LangChain's `PIIMiddleware`. That middleware only plugs into
+LangChain's `create_agent()`; this project is a hand-built LangGraph `StateGraph`, so the same
+idea is implemented as two graph nodes. They are deterministic regex + checksum rules: no extra
+API call and no added latency. Limits: names and street addresses are not detected (that needs an
+NLP model such as Microsoft Presidio), and the ingested PDFs themselves still contain the data;
+the guardrails control what goes out to external services and what is shown.
 
 ## Multiple people's documents in one collection (no more cross-contamination)
 
@@ -253,6 +386,20 @@ to set up.)
   ChromaDB the first time you run it — this is a known cosmetic issue caused
   by a version mismatch in ChromaDB's internal analytics client. It does not
   affect functionality; storage and retrieval both work normally.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest tests -q
+```
+
+Fakes stand in for Groq, Tavily and the embedding model, so the tests are free and offline.
+They cover all four routes through the real compiled graph, the router's handling of the
+new route, Tavily-to-post conversion, the sample-data fallback, compatibility of the trend
+analyzer with the pinned `groq==0.13.1` and `tavily-python==0.8.4`, and the PII guardrails
+(detectors, checksums, each strategy, blocking before any node runs, redaction reaching the
+router/LLM, masking of answers and sources, and the off switch).
 
 ## Re-ingesting
 
