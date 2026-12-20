@@ -155,10 +155,17 @@ class RAGRouterGraph:
             totals[(f["type"], f["action"])] = totals.get((f["type"], f["action"]), 0) + f["count"]
         sources = []
         for s in state.get("sources") or []:
-            label, detail = guard_text(s.get("label", ""), rules), guard_text(s.get("detail", ""), rules)
-            for f in label.findings + detail.findings:
-                totals[(f["type"], f["action"])] = totals.get((f["type"], f["action"]), 0) + f["count"]
-            sources.append({**s, "label": label.text, "detail": detail.text})
+            # Every text field of a source is checked (label, detail, title, snippet, meta);
+            # only the machine fields below are left as they are.
+            cleaned = dict(s)
+            for key, value in s.items():
+                if key in ("kind", "found_by", "url") or not isinstance(value, str):
+                    continue
+                checked = guard_text(value, rules)
+                for f in checked.findings:
+                    totals[(f["type"], f["action"])] = totals.get((f["type"], f["action"]), 0) + f["count"]
+                cleaned[key] = checked.text
+            sources.append(cleaned)
         text = answer.text
         if answer.blocked:
             text = "🛡️ This answer was withheld because it contained sensitive personal data."
@@ -216,6 +223,11 @@ class RAGRouterGraph:
                 "label": f"{who}{h['metadata'].get('source', 'unknown')} (page {h['metadata'].get('page', '?')})"
                          + (f" · found by {FOUND_BY[h['found_by']]}" if h.get("found_by") in FOUND_BY else ""),
                 "detail": h["content"],
+                # structured fields for the chat's source cards
+                "kind": "pdf",
+                "title": f"{who}{h['metadata'].get('source', 'unknown')}",
+                "meta": f"p. {h['metadata'].get('page', '?')}",
+                "found_by": h.get("found_by"),
             })
         return {"answer": answer, "sources": sources, "rag_fallback": False}
 
@@ -232,7 +244,8 @@ class RAGRouterGraph:
         blocks, sources = [], []
         for i, r in enumerate(results, start=1):
             blocks.append(f"[Source {i}: {r['title']} ({r['url']})]\n{r['content']}")
-            sources.append({"label": r["title"], "detail": r["url"]})
+            sources.append({"label": r["title"], "detail": r["url"], "kind": "web", "title": r["title"],
+                            "url": r["url"], "snippet": (r.get("content") or "")[:300]})
         context = "\n\n---\n\n".join(blocks)
 
         response = self.pipeline.groq_client.chat.completions.create(

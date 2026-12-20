@@ -1,0 +1,18 @@
+[theme]
+base = "light"
+primaryColor = "#0E7C6B"              # teal accent: buttons, focus, checkbox
+backgroundColor = "#F5F4EF"           # warm off-white app background
+secondaryBackgroundColor = "#ECEAE2"  # inputs, code, expander hover
+textColor = "#10243A"                 # deep navy
+font = "sans serif"                   # real stack is set in theme.css
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
+[browser]
+gatherUsageStats = false              # no outbound calls on the office network
+
+[server]
+maxUploadSize = 200                   # MB per PDF
+enableStaticServing = true            # only if you bundle a local font in static/

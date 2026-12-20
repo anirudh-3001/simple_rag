@@ -26,7 +26,7 @@ def test_risk_donut_counts_trends_with_fixed_colours():
     spec = trend_charts.risk_donut(trend_charts.chart_rows(TRENDS)).to_dict()
     data = {d["Risk"]: d["Trends"] for d in next(iter(spec["datasets"].values()))}
     assert data == {"HIGH": 1, "LOW": 2, "NONE": 1}
-    assert spec["encoding"]["color"]["scale"]["range"][0] == "#d62728"
+    assert spec["encoding"]["color"]["scale"]["range"][0] == "#B8461A"
 
 
 def test_render_does_nothing_without_data():

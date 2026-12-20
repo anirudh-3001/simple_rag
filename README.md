@@ -88,6 +88,8 @@ app.py        → Streamlit chat UI on top of the router graph (upload PDFs,
 | `chunker.py` | `RecursiveChunker` — recursive character text splitting |
 | `embedder.py` | `HuggingFaceEmbedder` — sentence-transformers embedding wrapper |
 | `vector_store.py` | `ChromaVectorStore` — ChromaDB persistence + similarity search |
+| `theme.css`, `ui_components.py`, `.streamlit/config.toml` | The app's look: colour tokens and Streamlit overrides, HTML snippet helpers (route badges, step timeline, KPI strip, trend table, source cards, notices, routing diagram), and the Streamlit theme. No external fonts or CDNs |
+| `trend_charts.py` | Category pie and compliance-risk donut shown under every trends answer |
 | `hybrid.py` | `BM25Index` keyword search + `reciprocal_rank_fusion` — the keyword half of hybrid search and the merge step |
 | `rag_pipeline.py` | `RAGPipeline` — retrieval + Groq answer generation for the RAG path |
 | `candidate_filter.py` | `CandidateRegistry` / `match_candidates` — identifies each document's owner and scopes retrieval by person, so different people's documents never get blended together |
@@ -259,6 +261,23 @@ occasionally confidently wrong.
 That "always retrieve, then decide" design routed well but searched
 the documents for every single question. The catalog + self-correcting
 rag design above keeps the accuracy without that cost.
+
+## The chat screen
+
+`app.py` uses a custom theme (`theme.css`, `ui_components.py`, `.streamlit/config.toml`):
+
+- A header with live status pills (documents, web search, trends data, guardrails)
+- A welcome screen with one suggested question per route
+- A live step timeline per answer: one row per graph node, streamed as it finishes, with timings
+- Route badge and the router's reason; notices when personal data was removed or masked,
+  when the documents didn't answer and the question went to the web, and when a question is blocked
+- Trends answers: a KPI strip, a trend table with growth, mood bars and risk chips, a category pie
+  and a compliance-risk donut
+- Source cards (PDF and page with "found by meaning / keywords / both", or the web page) and an
+  expandable routing diagram
+
+Everything is local CSS and inline SVG icons, so it renders on networks that block CDNs.
+Run `streamlit run app.py` from the project folder so `.streamlit/config.toml` is picked up.
 
 ## Hybrid search (on the rag route)
 
@@ -452,7 +471,8 @@ router/LLM, masking of answers and sources, and the off switch).
 The router-first tests check that only the rag route searches ChromaDB, that the router
 sees the document catalog, the rag → web/llm fallback (and when it must not happen), the
 catalog cache and size cap, and that a collection ingested before the catalog existed
-still gets one. The hybrid search tests check BM25 ranking, the person filter, RRF
+still gets one. The UI tests check the HTML helpers and that every text field of a source is
+masked. The hybrid search tests check BM25 ranking, the person filter, RRF
 merging, and that hybrid retrieval finds an exact policy code that vector search misses.
 
 ## Re-ingesting

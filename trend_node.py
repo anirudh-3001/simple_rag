@@ -214,6 +214,7 @@ class TrendAnalyzer:
                 url = url_by_text.get(text)
                 if url and url not in seen:
                     seen.add(url)
-                    sources.append({"label": f"{t['industry_tag']}: {text[:90]}", "detail": url})
+                    sources.append({"label": f"{t['industry_tag']}: {text[:90]}", "detail": url,
+                                    "kind": "web", "title": t["industry_tag"], "url": url, "snippet": text[:300]})
         return {"answer": answer, "sources": sources[:12], "trends": trends,
                 "trend_data_source": data_source}

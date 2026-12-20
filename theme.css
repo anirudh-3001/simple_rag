@@ -1,0 +1,314 @@
+/* =====================================================================
+   Insurance AI Assistant · Streamlit 1.40 theme layer
+   Inject once at the top of app.py:
+     st.markdown(f"<style>{Path('theme.css').read_text()}</style>", unsafe_allow_html=True)
+   No external fonts or CDNs. Selectors verified against Streamlit 1.40
+   data-testid names; where 1.40 renamed one, the older name is listed too.
+   ===================================================================== */
+
+:root {
+  --ia-navy: #10243A;  --ia-navy-700: #1D3956;  --ia-navy-50: #E8ECF1;
+  --ia-bg: #F5F4EF;    --ia-surface: #FFFFFF;   --ia-surface-2: #FBFAF7;  --ia-sunken: #ECEAE2;
+  --ia-border: #E2DFD6; --ia-border-soft: #EEECE5; --ia-border-strong: #CFCBBF;
+  --ia-text: #10243A;  --ia-text-2: #3D4C5C;    --ia-text-3: #5B6675;
+  --ia-teal: #0E7C6B;  --ia-teal-700: #0B6557;  --ia-teal-50: #E3F1EE;
+  --ia-alert: #B8461A; --ia-alert-700: #A23D16; --ia-alert-50: #FBF1EC;
+  --ia-font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ia-mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+}
+
+/* ---------- 1. App shell ---------- */
+[data-testid="stApp"] { background: var(--ia-bg); color: var(--ia-text); }
+[data-testid="stApp"], [data-testid="stApp"] p, [data-testid="stApp"] li, [data-testid="stApp"] label,
+[data-testid="stApp"] input, [data-testid="stApp"] textarea, [data-testid="stApp"] button,
+[data-testid="stApp"] h1, [data-testid="stApp"] h2, [data-testid="stApp"] h3, [data-testid="stApp"] h4,
+[data-testid="stMarkdownContainer"], [data-testid="stApp"] summary { font-family: var(--ia-font); }
+[data-testid="stApp"] code, [data-testid="stApp"] pre { font-family: var(--ia-mono); }
+
+[data-testid="stHeader"] { background: transparent; height: 0; }
+[data-testid="stDecoration"], [data-testid="stToolbar"] { display: none; }
+
+[data-testid="stMainBlockContainer"], .block-container {
+  max-width: none; padding: 0 32px 9rem;
+}
+/* Sticky header: wrap the header snippet in st.container(key="app_header") */
+.st-key-app_header { position: sticky; top: 0; z-index: 50; background: var(--ia-bg); }
+
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li { font-size: 15px; line-height: 1.65; }
+[data-testid="stMarkdownContainer"] h1 { font-size: 30px; font-weight: 650; letter-spacing: -0.01em; }
+[data-testid="stMarkdownContainer"] h3 { font-size: 16px; font-weight: 650; }
+
+/* ---------- 2. Chat messages ---------- */
+[data-testid="stChatMessage"] {
+  background: transparent; padding: 14px 0; gap: 14px;
+  width: 100%; max-width: 880px; margin-inline: auto; box-sizing: border-box;
+}
+[data-testid="stChatMessageAvatarAssistant"] { background: var(--ia-teal); color: #fff; border-radius: 9px; }
+[data-testid="stChatMessageAvatarUser"] { background: #DCD8CC; color: var(--ia-navy); border-radius: 9px; }
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"] {
+  background: var(--ia-surface); border: 1px solid var(--ia-border); border-radius: 14px; padding: 10px 16px;
+}
+
+/* ---------- 3. st.status and st.expander (both render as stExpander) ----------
+   Note: data-testid="stStatusWidget" is the app's top-right "Running…" indicator,
+   not st.status. Style st.status through stExpander. */
+[data-testid="stExpander"] details {
+  background: var(--ia-surface); border: 1px solid var(--ia-border); border-radius: 12px;
+}
+[data-testid="stExpander"] summary { padding: 10px 14px; font-size: 13.5px; font-weight: 600; color: var(--ia-text); }
+[data-testid="stExpander"] summary:hover { color: var(--ia-teal-700); }
+[data-testid="stExpanderDetails"] { padding: 8px 16px 16px; border-top: 1px solid var(--ia-border-soft); }
+[data-testid="stExpanderIconCheck"] { color: var(--ia-teal); }
+[data-testid="stExpanderIconError"] { color: var(--ia-alert); }
+
+/* ---------- 4. Chat input (pinned bottom) ---------- */
+[data-testid="stBottom"], [data-testid="stBottom"] > div { background: var(--ia-bg); }
+[data-testid="stBottomBlockContainer"] { max-width: 880px; padding: 12px 0 22px; }
+[data-testid="stChatInput"] {
+  background: var(--ia-surface); border: 1px solid var(--ia-border-strong); border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(16, 36, 58, .05);
+}
+[data-testid="stChatInput"]:focus-within { border-color: var(--ia-teal); box-shadow: 0 0 0 3px rgba(14, 124, 107, .16); }
+[data-testid="stChatInputTextArea"] { font-size: 15px; color: var(--ia-text); }
+[data-testid="stChatInputSubmitButton"] { background: var(--ia-teal); color: #fff; border-radius: 10px; }
+[data-testid="stChatInputSubmitButton"]:disabled { background: var(--ia-sunken); color: var(--ia-text-3); }
+[data-testid="stBottomBlockContainer"]::after {
+  content: "Emails and phone numbers are redacted before anything leaves the app · card and Aadhaar numbers are blocked";
+  display: block; margin-top: 8px; text-align: center; font-size: 12px; color: var(--ia-text-3);
+}
+
+/* ---------- 5. Sidebar ---------- */
+[data-testid="stSidebar"] { background: var(--ia-surface-2); border-right: 1px solid var(--ia-border); min-width: 304px; max-width: 304px; }
+[data-testid="stSidebarUserContent"] { padding: 20px 20px 32px; }
+[data-testid="stSidebar"] [data-testid="stExpander"] details { background: transparent; }
+
+[data-testid="stFileUploaderDropzone"] {
+  flex-direction: column; gap: 8px; text-align: center; padding: 18px 14px;
+  background: var(--ia-surface); border: 1.5px dashed var(--ia-border-strong); border-radius: 12px;
+}
+[data-testid="stFileUploaderDropzone"]:hover { border-color: var(--ia-teal); background: #FAFDFC; }
+[data-testid="stFileUploaderDropzoneInstructions"] { flex-direction: column; align-items: center; margin: 0; }
+[data-testid="stFileUploaderDropzoneInstructions"] svg { color: var(--ia-teal); }
+[data-testid="stFileUploaderFile"] { background: var(--ia-surface); border: 1px solid var(--ia-border); border-radius: 10px; padding: 6px 10px; }
+
+[data-testid="stBaseButton-primary"], [data-testid="baseButton-primary"] {
+  background: var(--ia-teal); border-color: var(--ia-teal); border-radius: 10px; min-height: 40px; font-weight: 600;
+}
+[data-testid="stBaseButton-primary"]:hover, [data-testid="baseButton-primary"]:hover { background: var(--ia-teal-700); border-color: var(--ia-teal-700); }
+[data-testid="stBaseButton-secondary"], [data-testid="baseButton-secondary"] {
+  background: var(--ia-surface); border: 1px solid var(--ia-border-strong); border-radius: 10px; color: var(--ia-text);
+}
+[data-testid="stCheckbox"] label p { font-size: 13.5px; }
+
+/* ---------- 6. Suggestion buttons on the welcome screen ----------
+   Each st.button sits in st.container(key="sugg_<route>"). */
+[class*="st-key-sugg_"] button {
+  width: 100%; min-height: 64px; justify-content: flex-start; text-align: left; gap: 12px;
+  padding: 12px 16px; background: var(--ia-surface); border: 1px solid var(--ia-border); border-radius: 14px;
+  font-size: 14.5px; font-weight: 500; color: var(--ia-text);
+}
+[class*="st-key-sugg_"] button:hover { border-color: var(--ia-teal); color: var(--ia-text); background: #FBFDFC; }
+[class*="st-key-sugg_"] [data-testid="stIconMaterial"] { padding: 7px; border-radius: 10px; font-size: 22px; }
+.st-key-sugg_documents [data-testid="stIconMaterial"] { color: #0B6557; background: #E3F1EE; }
+.st-key-sugg_web [data-testid="stIconMaterial"]       { color: #2A5596; background: #E6EDF7; }
+.st-key-sugg_general [data-testid="stIconMaterial"]   { color: #5E4287; background: #EEE9F4; }
+.st-key-sugg_trends [data-testid="stIconMaterial"]    { color: #7A5300; background: #F6EEDB; }
+
+/* ---------- 7. Charts ---------- */
+[data-testid="stVegaLiteChart"], [data-testid="stArrowVegaLiteChart"] {
+  background: var(--ia-surface); border: 1px solid var(--ia-border); border-radius: 12px; padding: 12px;
+}
+
+/* ==== COMPONENTS ==== (HTML snippets from ui_components.py) */
+.ia-ic { flex: none; display: inline-block; vertical-align: middle; }
+.ia-label { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #5B6675; }
+
+/* Route badge */
+.ia-badge { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px; border: 1px solid; font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; box-sizing: border-box; }
+.ia-badge--documents { color: #0B6557; background: #E3F1EE; border-color: #B5D9D1; }
+.ia-badge--web { color: #2A5596; background: #E6EDF7; border-color: #BCCDE6; }
+.ia-badge--general { color: #5E4287; background: #EEE9F4; border-color: #D3C7E3; }
+.ia-badge--trends { color: #7A5300; background: #F6EEDB; border-color: #E4D2A6; }
+.ia-badge--blocked { color: #A23D16; background: #F8E7DF; border-color: #E9C3B2; }
+.ia-badge--tried { background: #FFFFFF; border-style: dashed; }
+.ia-badge__state { margin-left: 2px; padding-left: 7px; border-left: 1px solid #CFCBBF; font-size: 11px; font-weight: 500; }
+.ia-route { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin: 2px 0 12px; }
+.ia-route__reason { font-size: 13px; line-height: 1.45; color: #3D4C5C; }
+.ia-route__reason b { font-weight: 600; color: #10243A; }
+
+/* Step timeline */
+.ia-timeline { display: flex; flex-direction: column; padding: 4px 0; }
+.ia-step { position: relative; display: flex; gap: 12px; padding: 0 0 14px; }
+.ia-step::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 2px; width: 2px; border-radius: 2px; background: #E2DFD6; }
+.ia-step--last { padding-bottom: 0; }
+.ia-step--last::before { display: none; }
+.ia-step__mark { flex: none; box-sizing: border-box; width: 24px; height: 24px; border-radius: 999px; display: flex; align-items: center; justify-content: center; background: #FFFFFF; border: 1.5px solid #CFCBBF; color: #5B6675; }
+.ia-step--done .ia-step__mark { background: #0E7C6B; border-color: #0E7C6B; color: #FFFFFF; }
+.ia-step--running .ia-step__mark { border-color: #10243A; color: #10243A; }
+.ia-step--running .ia-step__mark svg { animation: ia-spin 1s linear infinite; }
+.ia-step--pending .ia-step__mark { border-style: dashed; }
+.ia-step--skipped .ia-step__mark { background: #ECEAE2; border-color: #ECEAE2; }
+.ia-step--blocked .ia-step__mark { background: #B8461A; border-color: #B8461A; color: #FFFFFF; }
+.ia-step--fallback .ia-step__mark { border-color: #2F5FA7; color: #2F5FA7; }
+.ia-step__body { flex: 1; min-width: 0; padding-top: 2px; }
+.ia-step__title { font-size: 13.5px; font-weight: 600; line-height: 20px; color: #10243A; }
+.ia-step--pending .ia-step__title, .ia-step--skipped .ia-step__title { font-weight: 500; color: #5B6675; }
+.ia-step--blocked .ia-step__title { color: #A23D16; }
+.ia-step__detail { margin-top: 1px; font-size: 13px; line-height: 1.5; color: #3D4C5C; }
+.ia-step__detail b { font-weight: 600; color: #10243A; }
+.ia-step__time { flex: none; padding-top: 3px; font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; color: #5B6675; }
+@keyframes ia-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ia-step--running .ia-step__mark svg { animation: none; } }
+
+/* Source cards */
+.ia-sources { margin: 18px 0 14px; }
+.ia-sources__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ia-src { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; background: #FFFFFF; border: 1px solid #E2DFD6; border-radius: 12px; color: inherit; text-decoration: none; box-sizing: border-box; }
+a.ia-src:hover { border-color: #BCCDE6; }
+.ia-src__top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ia-src__tile { flex: none; width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+.ia-src__tile--pdf { background: #E3F1EE; color: #0B6557; }
+.ia-src__tile--web { background: #E6EDF7; color: #2A5596; }
+.ia-src__id { flex: 1; min-width: 0; }
+.ia-src__title { font-size: 13.5px; font-weight: 600; line-height: 18px; color: #10243A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ia-src__meta { display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: #5B6675; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ia-src__snip { margin: 0; font-size: 12.5px; line-height: 1.5; color: #3D4C5C; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ia-found { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid #E2DFD6; background: #F1EFE8; color: #3D4C5C; font-size: 11.5px; font-weight: 600; white-space: nowrap; box-sizing: border-box; }
+.ia-found--both { background: #E3F1EE; border-color: #B5D9D1; color: #0B6557; }
+.ia-nosrc { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 12.5px; color: #5B6675; }
+
+/* KPI strip */
+.ia-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.ia-kpi { padding: 14px 16px; background: #FFFFFF; border: 1px solid #E2DFD6; border-radius: 12px; min-width: 0; }
+.ia-kpi__label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #5B6675; }
+.ia-kpi__value { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 28px; font-weight: 650; line-height: 1.15; color: #10243A; font-variant-numeric: tabular-nums; }
+.ia-kpi__value--word { font-size: 22px; line-height: 32px; }
+.ia-kpi__sub { margin-top: 3px; font-size: 12px; line-height: 1.4; color: #5B6675; }
+.ia-kpi--alert { background: #FBF1EC; border-color: #E9C3B2; }
+.ia-kpi--alert .ia-kpi__value, .ia-kpi--alert .ia-kpi__label { color: #A23D16; }
+
+/* Risk chip */
+.ia-risk { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; box-sizing: border-box; }
+.ia-risk::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: currentColor; }
+.ia-risk--high { background: #F8E4DB; color: #9E3A13; }
+.ia-risk--medium { background: #FBEBD9; color: #8F4C0B; }
+.ia-risk--low { background: #FAF3D6; color: #6E5600; }
+.ia-risk--none { background: #E3F2E8; color: #23663F; }
+
+/* Trend table */
+.ia-tablewrap { overflow-x: auto; background: #FFFFFF; border: 1px solid #E2DFD6; border-radius: 12px; }
+.ia-table { width: 100%; border-collapse: separate; border-spacing: 0; overflow: clip; font-size: 13.5px; }
+.ia-table thead th { padding: 10px 14px; background: #FBFAF7; border-bottom: 1px solid #E2DFD6; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; text-align: left; color: #5B6675; }
+.ia-table tbody th { padding: 11px 14px; border-bottom: 1px solid #EEECE5; text-align: left; font-size: 13.5px; font-weight: 600; color: #10243A; vertical-align: middle; }
+.ia-table td { padding: 11px 14px; border-bottom: 1px solid #EEECE5; color: #10243A; vertical-align: middle; }
+.ia-table tbody tr:last-child td, .ia-table tbody tr:last-child th { border-bottom: none; }
+.ia-table .ia-num { text-align: right; font-variant-numeric: tabular-nums; }
+.ia-trend__name { font-weight: 600; line-height: 1.35; }
+.ia-cat { font-size: 12.5px; color: #3D4C5C; }
+.ia-growth { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; color: #0B6557; font-variant-numeric: tabular-nums; }
+.ia-growth--down { color: #5B6675; }
+.ia-mood { display: inline-flex; align-items: center; gap: 8px; }
+.ia-mood__track { position: relative; width: 80px; height: 6px; border-radius: 3px; background: #ECEAE2; }
+.ia-mood__track::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: #9AA3AD; }
+.ia-mood__bar { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.ia-mood__bar--pos { background: #0E7C6B; }
+.ia-mood__bar--neg { background: #5B6675; }
+.ia-mood__val { min-width: 40px; font-size: 12.5px; color: #3D4C5C; font-variant-numeric: tabular-nums; }
+
+/* Chart cards */
+.ia-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.ia-chart { padding: 14px 16px; background: #FFFFFF; border: 1px solid #E2DFD6; border-radius: 12px; }
+.ia-chart__title { font-size: 13.5px; font-weight: 600; color: #10243A; }
+.ia-chart__sub { font-size: 12px; color: #5B6675; }
+.ia-legend { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.ia-legend__row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #3D4C5C; }
+.ia-legend__sw { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.ia-legend__val { margin-left: auto; font-variant-numeric: tabular-nums; color: #10243A; font-weight: 600; }
+
+/* Notice banners */
+.ia-notice { display: flex; align-items: flex-start; gap: 12px; margin: 10px 0; padding: 12px 14px; border: 1px solid; border-radius: 12px; }
+.ia-notice__icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+.ia-notice__main { flex: 1; min-width: 0; }
+.ia-notice__title { font-size: 13.5px; font-weight: 600; line-height: 20px; color: #10243A; }
+.ia-notice__body { margin-top: 2px; font-size: 13px; line-height: 1.5; color: #3D4C5C; }
+.ia-notice__row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ia-notice--blocked { background: #FBF1EC; border-color: #E9C3B2; }
+.ia-notice--blocked .ia-notice__icon { background: #B8461A; color: #FFFFFF; }
+.ia-notice--blocked .ia-notice__title { color: #A23D16; }
+.ia-notice--masked { background: #FFFFFF; border-color: #E2DFD6; }
+.ia-notice--masked .ia-notice__icon { background: #E8ECF1; color: #10243A; }
+.ia-notice--fallback { background: #F3F6FB; border-color: #BCCDE6; }
+.ia-notice--fallback .ia-notice__icon { background: #E6EDF7; color: #2A5596; }
+.ia-notice--warning { background: #FBF6E6; border-color: #E8D9A6; }
+.ia-notice--warning .ia-notice__icon { background: #F3E6B5; color: #6E5600; }
+.ia-notice--info { background: #FFFFFF; border-color: #E2DFD6; }
+.ia-notice--info .ia-notice__icon { background: #E3F1EE; color: #0B6557; }
+.ia-mask { padding: 0 3px; border-radius: 4px; background: #E8ECF1; font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; font-size: .9em; color: #1D3956; }
+
+/* Header bar */
+.ia-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; padding: 14px 0; border-bottom: 1px solid #E2DFD6; }
+.ia-brand { display: flex; align-items: center; gap: 12px; }
+.ia-brand__mark { width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: #10243A; color: #FFFFFF; }
+.ia-brand__name { font-size: 16px; font-weight: 700; line-height: 1.25; color: #10243A; }
+.ia-brand__sub { font-size: 12px; color: #5B6675; }
+.ia-header__status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ia-hpill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 11px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E2DFD6; font-size: 12px; color: #3D4C5C; white-space: nowrap; box-sizing: border-box; }
+.ia-hpill b { font-weight: 600; color: #10243A; }
+
+/* Status dots + sidebar rows */
+.ia-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: #9AA3AD; }
+.ia-dot--ok { background: #2E7D4F; box-shadow: 0 0 0 3px #E3F2E8; }
+.ia-dot--warn { background: #C99A06; box-shadow: 0 0 0 3px #FAF3D6; }
+.ia-dot--off { background: #9AA3AD; box-shadow: 0 0 0 3px #ECEAE2; }
+.ia-card { padding: 2px 12px; background: #FFFFFF; border: 1px solid #E2DFD6; border-radius: 12px; }
+.ia-srow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #EEECE5; font-size: 13px; }
+.ia-srow:last-child { border-bottom: none; }
+.ia-srow__label { flex: 1; min-width: 0; color: #3D4C5C; }
+.ia-srow__value { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; color: #10243A; }
+.ia-rule { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #EEECE5; font-size: 13px; color: #3D4C5C; }
+.ia-rule:last-child { border-bottom: none; }
+.ia-rule__name { flex: 1; min-width: 0; }
+.ia-act { flex: none; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+.ia-act--redact { background: #E8ECF1; color: #1D3956; }
+.ia-act--block { background: #F8E4DB; color: #9E3A13; }
+.ia-act--mask { background: #E3F1EE; color: #0B6557; }
+.ia-person { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid #EEECE5; font-size: 13px; color: #10243A; }
+.ia-person:last-child { border-bottom: none; }
+.ia-person__src { margin-left: auto; font-size: 12px; color: #5B6675; }
+.ia-avatar { flex: none; width: 26px; height: 26px; border-radius: 999px; display: flex; align-items: center; justify-content: center; background: #E8ECF1; color: #1D3956; font-size: 10.5px; font-weight: 700; }
+
+/* Routing diagram */
+.ia-flow { display: flex; align-items: center; overflow-x: auto; padding: 14px; background: #FBFAF7; border: 1px solid #E2DFD6; border-radius: 12px; }
+.ia-node { flex: none; display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #FFFFFF; border: 1px solid #CFCBBF; border-radius: 10px; color: #10243A; box-sizing: border-box; }
+.ia-node__k { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #5B6675; }
+.ia-node__t { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.ia-node--router { background: #10243A; border-color: #10243A; color: #FFFFFF; }
+.ia-node--router .ia-node__k { color: #B9C4D0; }
+.ia-arrow { flex: none; width: 26px; display: flex; align-items: center; justify-content: center; color: #9AA3AD; }
+.ia-branches { flex: none; display: flex; flex-direction: column; gap: 6px; padding-left: 12px; border-left: 2px solid #E2DFD6; }
+.ia-branch { display: flex; align-items: center; gap: 8px; width: 196px; height: 34px; padding: 0 10px; border: 1px dashed #CFCBBF; border-radius: 8px; font-size: 12.5px; font-weight: 500; color: #5B6675; box-sizing: border-box; }
+.ia-branch__tag { margin-left: auto; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.ia-branch.is-taken { border-style: solid; border-width: 1.5px; font-weight: 600; }
+.ia-branch.is-tried { background: #FFFFFF; }
+.ia-branch--documents.is-taken { background: #E3F1EE; border-color: #0E7C6B; color: #0B6557; }
+.ia-branch--web.is-taken { background: #E6EDF7; border-color: #2F5FA7; color: #2A5596; }
+.ia-branch--general.is-taken { background: #EEE9F4; border-color: #6A4C93; color: #5E4287; }
+.ia-branch--trends.is-taken { background: #F6EEDB; border-color: #9A6B00; color: #7A5300; }
+.ia-branch--documents.is-tried { border-color: #0E7C6B; color: #0B6557; }
+.ia-branch--web.is-tried { border-color: #2F5FA7; color: #2A5596; }
+.ia-flow__note { margin-top: 8px; font-size: 12.5px; color: #5B6675; }
+
+/* Section label in the sidebar */
+.ia-section-title { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1D3956; }
+
+/* ==== Additions used by app.py ==== */
+.ia-act--hash { background: #EEE9F4; color: #5E4287; }
+.ia-act--keep { background: #ECEAE2; color: #3D4C5C; }
+.ia-welcome { max-width: 880px; margin: 40px auto 18px; }
+.ia-welcome__eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #0E7C6B; }
+.ia-welcome__title { margin: 6px 0 8px; font-size: 30px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; color: #10243A; }
+.ia-welcome__text { font-size: 15px; line-height: 1.6; color: #3D4C5C; }
+.ia-files { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
+.ia-file { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #3D4C5C; }
+.ia-file .ia-ic { color: #0E7C6B; }
+.ia-note { font-size: 12.5px; line-height: 1.5; color: #5B6675; }
