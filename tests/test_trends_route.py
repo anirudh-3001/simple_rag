@@ -69,32 +69,33 @@ def router_reply(route, reason="because"):
 
 
 HIT = [{"content": "Annual leave policy: employees get 24 days.", "distance": 0.4, "metadata": {}}]
+CATALOG = "- HR_Leave_Policy.pdf (6 pages): Company leave policy. Topics: annual leave, sick leave."
 
 
 @pytest.mark.parametrize("route", ["rag", "web", "llm", "trends"])
 def test_router_accepts_all_four_routes(route):
-    decision = Router(router_reply(route), web_search_enabled=True).decide("q", HIT)
+    decision = Router(router_reply(route), web_search_enabled=True).decide("q", CATALOG)
     assert decision["route"] == route
 
 
 def test_router_unknown_route_falls_back_to_llm():
-    assert Router(router_reply("banana"), True).decide("q", HIT)["route"] == "llm"
+    assert Router(router_reply("banana"), True).decide("q", CATALOG)["route"] == "llm"
 
 
 def test_router_prompt_describes_trends():
     groq = router_reply("trends")
-    Router(groq, True).decide("what's trending in insurance?", HIT)
+    Router(groq, True).decide("what's trending in insurance?", CATALOG)
     system = groq.calls[0]["messages"][0]["content"]
     assert '"trends"' in system and "FOUR" in system
 
 
 def test_router_trends_without_tavily_explains_sample_data():
-    decision = Router(router_reply("trends"), web_search_enabled=False).decide("q", HIT)
+    decision = Router(router_reply("trends"), web_search_enabled=False).decide("q", CATALOG)
     assert decision["route"] == "trends" and "sample dataset" in decision["reason"]
 
 
 def test_named_person_shortcut_still_wins():
-    decision = Router(router_reply("trends"), True).decide("q", HIT, matched_candidates=["Anirudh"])
+    decision = Router(router_reply("trends"), True).decide("q", CATALOG, matched_candidates=["Anirudh"])
     assert decision["route"] == "rag"
 
 
@@ -170,7 +171,7 @@ class FakePipeline:
     def _build_context(self, hits):
         return hits[0]["content"]
 
-    def _generate_answer(self, question, context):
+    def _generate_answer(self, question, context, system_prompt=None):
         return "From your documents: 24 days."
 
 
@@ -178,7 +179,7 @@ class FixedRouter:
     def __init__(self, route):
         self.route = route
 
-    def decide(self, question, rag_hits, matched_candidates=None):
+    def decide(self, question, catalog, matched_candidates=None):
         return {"route": self.route, "reason": f"test routes to {self.route}"}
 
 
@@ -196,7 +197,8 @@ def build_graph(route):
 def test_graph_runs_each_route(route, expect):
     graph = build_graph(route)
     nodes = [name for name, _ in graph.run_streaming("question")]
-    assert nodes == ["input_guard", "retrieve", "router", route, "output_guard"]
+    expected = ["input_guard", "router", "retrieve", "rag"] if route == "rag" else ["input_guard", "router", route]
+    assert nodes == expected + ["output_guard"]
     result = graph.run("question")
     assert result["route"] == route and expect in result["answer"]
     if route == "trends":
@@ -205,7 +207,8 @@ def test_graph_runs_each_route(route, expect):
 
 def test_graph_structure_has_four_branches():
     mermaid = build_graph("llm").get_mermaid()
-    for edge in ["router -.-> rag", "router -.-> web", "router -.-> llm", "router -.-> trends",
+    for edge in ["router -. &nbsp;rag&nbsp; .-> retrieve", "retrieve --> rag", "router -.-> web",
+                 "router -.-> llm", "router -.-> trends", "rag -.-> web", "rag -.-> llm",
                  "trends --> output_guard", "output_guard --> __end__"]:
         assert edge in mermaid
 

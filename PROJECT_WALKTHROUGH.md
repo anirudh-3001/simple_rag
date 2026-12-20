@@ -1,3 +1,9 @@
+> **Update (Nov 2026): routing is now router-first.** The router decides *before* any
+> document search, from a one-line catalog of your PDFs (`catalog.py`); `retrieve` runs only
+> on the rag route, and rag falls back to web search / general knowledge when the documents
+> don't answer. See README.md, "How the router decides". Sections below that say retrieve
+> always runs first describe the earlier design.
+
 # RAG + LangGraph Router — Full Project Walkthrough
 
 A complete, code-grounded explanation of how this project works, written so you

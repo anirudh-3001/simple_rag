@@ -27,6 +27,8 @@ class Config:
     # Kept alongside the ChromaDB persist dir so a "rebuild from scratch"
     # can wipe both together and never drift out of sync with each other.
     CANDIDATES_FILE = os.path.join(CHROMA_PERSIST_DIR, "candidates.json")
+    # One-line summary per document, read by the router (see catalog.py)
+    CATALOG_FILE = os.path.join(CHROMA_PERSIST_DIR, "catalog.json")
 
     # ------------------------------------------------------------------
     # Chunking (recursive character splitting)
@@ -55,6 +57,12 @@ class Config:
     # ------------------------------------------------------------------
     TOP_K = 4  # number of chunks to retrieve per question
 
+    # Hybrid search (see hybrid.py): vector search (meaning) + BM25 keyword search
+    # (exact words: policy numbers, names, codes), merged with Reciprocal Rank Fusion.
+    HYBRID_SEARCH = os.environ.get("HYBRID_SEARCH", "true").lower() != "false"
+    HYBRID_CANDIDATES = 20   # how many hits EACH method contributes before fusion
+    RRF_K = 60               # standard RRF constant; higher = flatter weighting of ranks
+
     # ------------------------------------------------------------------
     # Groq LLM
     # ------------------------------------------------------------------
@@ -77,6 +85,14 @@ class Config:
     # later if you want -- classification doesn't need your biggest model.
     ROUTER_MODEL = os.environ.get("ROUTER_MODEL", GROQ_MODEL)
     ROUTER_TEMPERATURE = 0.0  # deterministic classification, not creative writing
+    # Router-first design: the router decides BEFORE any document search, using a
+    # short catalog of your documents (one line each). Retrieval runs only on the
+    # "rag" route. Above this many documents the router sees the first N lines plus
+    # the most common topics of the rest, so its prompt stays small.
+    ROUTER_CATALOG_MAX_DOCS = 40
+    # If the rag route finds nothing useful in the documents, retry the question on
+    # web search (or general knowledge when Tavily is off) instead of saying "not found".
+    RAG_FALLBACK_ENABLED = os.environ.get("RAG_FALLBACK_ENABLED", "true").lower() != "false"
 
     # NOTE: there used to be a RAG_DISTANCE_THRESHOLD here that let the
     # router skip the classifier call whenever ChromaDB's raw distance
@@ -84,8 +100,9 @@ class Config:
     # handful of PDFs in the collection, a small distance number does NOT
     # reliably mean the content is actually relevant (see router.py's
     # module docstring), and it caused unrelated questions to get routed
-    # straight to RAG. The router now always asks a classifier that's
-    # shown the actual retrieved text, not just a distance number.
+    # straight to RAG. The router now asks a Groq classifier that's shown a
+    # catalog of your documents (and, on the rag route, the rag node checks
+    # the actual retrieved text and falls back if it doesn't answer).
 
     # ------------------------------------------------------------------
     # Tavily (web search fallback)

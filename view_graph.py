@@ -2,7 +2,7 @@
 view_graph.py
 -------------
 Renders a picture of the ACTUAL compiled LangGraph (the real StateGraph,
-with its real START -> input_guard -> retrieve -> router -> {rag/web/llm/trends} -> output_guard -> END nodes
+with its real START -> input_guard -> router -> {retrieve -> rag / web / llm / trends} -> output_guard -> END nodes
 and edges, built directly from graph.py) -- for showing the architecture
 at a glance, e.g. to your manager.
 
@@ -108,28 +108,41 @@ def render_offline() -> bytes:
     v_arrow(cx, start_y + 23, in_guard_y - 27)
     box(cx, in_guard_y, 240, 54, "input_guard", "PII guardrail on the question", guard_fill, guard_line)
 
-    retrieve_y = 255
-    v_arrow(cx, in_guard_y + 27, retrieve_y - 27)
-    box(cx, retrieve_y, 220, 54, "retrieve", "ChromaDB similarity search", "#eaf0ff", "#3355aa")
+    router_y = 255
+    v_arrow(cx, in_guard_y + 27, router_y - 27)
+    box(cx, router_y, 300, 54, "router", "Groq reads the document catalog, picks a route", "#eaf0ff", "#3355aa")
 
-    router_y = 345
-    v_arrow(cx, retrieve_y + 27, router_y - 27)
-    box(cx, router_y, 240, 54, "router", "rag / web / llm / trends decision", "#eaf0ff", "#3355aa")
-
-    branch_y = 455
-    v_arrow(cx, router_y + 27, branch_y - 54)
+    branch_y = 465
+    split_y = 320
+    v_arrow(cx, router_y + 27, split_y)
 
     gap = 230
     branch_xs = [cx - 1.5 * gap, cx - 0.5 * gap, cx + 0.5 * gap, cx + 1.5 * gap]
     rag_x, web_x, llm_x, trends_x = branch_xs
-    draw.line([(rag_x, branch_y - 54), (trends_x, branch_y - 54)], fill="#2e7d32", width=2)
-    for bx in branch_xs:
-        v_arrow(bx, branch_y - 54, branch_y - 27)
+    draw.line([(rag_x, split_y), (trends_x, split_y)], fill="#2e7d32", width=2)
+
+    # rag route: retrieve (the ONLY place ChromaDB is searched) -> rag
+    retrieve_y = 375
+    v_arrow(rag_x, split_y, retrieve_y - 27)
+    box(rag_x, retrieve_y, 190, 54, "retrieve", "hybrid: vector + keywords", "#eaf0ff", "#3355aa")
+    v_arrow(rag_x, retrieve_y + 27, branch_y - 27)
+    for bx in branch_xs[1:]:
+        v_arrow(bx, split_y, branch_y - 27)
 
     box(rag_x, branch_y, 190, 54, "rag", "answer from your PDFs", "#e6f4ea", "#2e7d32")
     box(web_x, branch_y, 190, 54, "web", "Tavily live search", "#e6f4ea", "#2e7d32")
     box(llm_x, branch_y, 190, 54, "llm", "general knowledge", "#e6f4ea", "#2e7d32")
     box(trends_x, branch_y, 190, 54, "trends", "insurance trend analyzer", "#e6f4ea", "#2e7d32")
+
+    # rag -> web / llm fallback when the documents don't answer (dashed)
+    fb_line = "#c9860a"
+    fb_y = branch_y + 8
+    x0, x1 = rag_x + 95, web_x - 95
+    for i in range(int(x0), int(x1) - 10, 10):
+        draw.line([(i, fb_y), (min(i + 5, x1 - 10), fb_y)], fill=fb_line, width=2)
+    draw.polygon([(x1 - 10, fb_y - 6), (x1 - 10, fb_y + 6), (x1, fb_y)], fill=fb_line)
+    draw.text((20, H - 52), "Orange dashed rag -> web: the documents didn't answer, so the question goes to web search "
+              "(or llm when there is no Tavily key).", font=f_small, fill=fb_line)
 
     out_guard_y = 565
     for bx in branch_xs:

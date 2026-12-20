@@ -111,6 +111,39 @@ class ChromaVectorStore:
     def count(self) -> int:
         return self.collection.count()
 
+    def iter_chunks(self, batch: int = 2000):
+        """Yields (chunk_id, text, metadata) for every stored chunk, in pages (no embeddings)."""
+        offset = 0
+        while True:
+            got = self.collection.get(include=["metadatas", "documents"], limit=batch, offset=offset)
+            ids = got.get("ids") or []
+            if not ids:
+                break
+            for chunk_id, meta, text in zip(ids, got["metadatas"], got["documents"]):
+                yield chunk_id, text or "", meta or {}
+            offset += len(ids)
+
+    def documents_overview(self) -> dict[str, dict]:
+        """
+        {source: {"owner", "pages", "sample"}} for every PDF already stored, where
+        "sample" is the text of its first two pages. Used once to build the router's
+        catalog for collections ingested before catalog.py existed (one pass, no
+        embeddings involved).
+        """
+        pages: dict[str, dict[int, list[str]]] = {}
+        owners: dict[str, str] = {}
+        for _id, text, meta in self.iter_chunks():
+            source = meta.get("source", "unknown")
+            page = int(meta.get("page", 0) or 0)
+            pages.setdefault(source, {}).setdefault(page, []).append(text)
+            owners.setdefault(source, meta.get("candidate_name", ""))
+        overview = {}
+        for source, by_page in pages.items():
+            first = sorted(by_page)[:2]
+            overview[source] = {"owner": owners.get(source, ""), "pages": len(by_page),
+                                "sample": "\n".join(" ".join(by_page[p]) for p in first)}
+        return overview
+
     def reset(self) -> None:
         """Delete and recreate the collection (useful when re-ingesting from scratch)."""
         self.client.delete_collection(self.collection_name)

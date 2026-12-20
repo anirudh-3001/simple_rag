@@ -22,6 +22,7 @@ from config import config
 from graph import RAGRouterGraph
 from flow_diagram import build_flow_html
 from guardrails import describe
+import trend_charts
 
 st.set_page_config(page_title="PDF RAG + Router Chat (Groq)", page_icon="📄", layout="wide")
 
@@ -95,6 +96,9 @@ with st.sidebar:
     try:
         router_graph = get_graph()
         st.caption(f"Chunks currently stored: **{router_graph.pipeline.vector_store.count()}**")
+        catalog = getattr(router_graph.pipeline, "catalog", None)
+        if catalog is not None:
+            st.caption(f"Documents in the router's catalog: **{len(catalog)}**")
         if router_graph.web_search.enabled:
             st.caption("Web search (Tavily): ✅ enabled")
             st.caption("Insurance trends: ✅ live (Tavily news + reddit)")
@@ -129,9 +133,10 @@ with st.sidebar:
     st.divider()
     st.subheader("🧭 How routing works")
     st.caption(
-        "Every question first gets checked against your documents. The router then "
-        "picks one of four paths: your PDFs, a live web search, general knowledge, or "
-        "the Insurance Trend Analyzer (for questions about what's trending in insurance)."
+        "The router reads a one-line catalog of your documents (not the documents "
+        "themselves) and picks one of four paths: your PDFs, a live web search, general "
+        "knowledge, or the Insurance Trend Analyzer. Your documents are only searched on "
+        "the PDF path; if they don't answer the question, it moves on to web search."
     )
 
 
@@ -170,13 +175,15 @@ def render_flow_diagram(question: str, msg_or_result: dict, key: str) -> None:
     with st.expander("🔀 See how this question was routed (node-by-node)"):
         html = build_flow_html(
             question=question,
+            searched_docs=msg_or_result.get("searched_docs", False),
+            rag_fallback=msg_or_result.get("rag_fallback", False),
             rag_hits_count=msg_or_result.get("rag_hits_count", 0),
             best_distance=msg_or_result.get("best_distance"),
             matched_candidates=msg_or_result.get("matched_candidates") or [],
             route=msg_or_result.get("route", "llm"),
             route_reason=msg_or_result.get("route_reason", ""),
         )
-        components.html(html, height=280, scrolling=True)
+        components.html(html, height=330, scrolling=True)
 
 
 # Replay chat history
@@ -187,6 +194,7 @@ for i, msg in enumerate(st.session_state.messages):
         if msg.get("matched_candidates"):
             st.caption(f"🎯 Focused on: {', '.join(msg['matched_candidates'])}")
         st.markdown(msg["content"])
+        trend_charts.render(st, msg.get("trend_chart_rows") or [])
         render_sources(msg.get("sources", []))
         if msg.get("route") and msg["route"] != "blocked":
             render_flow_diagram(msg.get("question", ""), msg, key=f"flow_{i}")
@@ -230,6 +238,10 @@ if question:
                     elif node_name == "retrieve":
                         n = len(update.get("rag_hits") or [])
                         line = f"🔍 **Retrieve** — searched your documents, found {n} chunk(s)"
+                        found = [h.get("found_by") for h in update.get("rag_hits") or [] if h.get("found_by")]
+                        if found:
+                            line += (f" — hybrid: {found.count('both')} by meaning + keywords, "
+                                     f"{found.count('meaning')} by meaning, {found.count('keyword')} by keywords")
                         if update.get("best_distance") is not None:
                             line += f" (closest distance {update['best_distance']:.3f})"
                         if update.get("matched_candidates"):
@@ -238,7 +250,9 @@ if question:
 
                     elif node_name == "router":
                         badge = ROUTE_BADGES.get(update.get("route", "llm"), update.get("route", ""))
-                        st.write(f"🧭 **Router** — decided: {badge}")
+                        docs = update.get("catalog_docs", 0)
+                        st.write(f"🧭 **Router** — read the catalog of your {docs} document(s), decided: {badge}"
+                                 if docs else f"🧭 **Router** — decided: {badge}")
                         if update.get("route_reason"):
                             st.caption(update["route_reason"])
 
@@ -250,6 +264,10 @@ if question:
                             "trends": "📈 **Trend Analyzer** — collected content, clustered it into "
                                       f"{len(update.get('trends') or [])} trend(s), wrote the answer",
                         }
+                        if node_name == "rag" and update.get("rag_fallback"):
+                            nxt = ROUTE_BADGES.get(update.get("route"), update.get("route", ""))
+                            st.write(f"📚 **RAG** — your documents didn't answer this ↪️ handing over: {nxt}")
+                            continue
                         st.write(node_titles[node_name] + " ✅")
                         if node_name == "trends" and update.get("trend_data_source"):
                             st.caption(f"Data: {update['trend_data_source']}")
@@ -264,14 +282,19 @@ if question:
                 st.caption(f"🎯 Focused on: {', '.join(result['matched_candidates'])}")
 
             st.markdown(result["answer"])
+            chart_rows = trend_charts.chart_rows(result.get("trends") or []) if route == "trends" else []
+            trend_charts.render(st, chart_rows)
             render_sources(result.get("sources", []))
 
             rag_hits_count = len(result.get("rag_hits") or [])
+            searched_docs = "rag_hits" in result      # retrieve only runs on the rag route
             best_distance = result.get("best_distance")
             if route != "blocked":  # nothing was routed, so there is no flow to draw
                 render_flow_diagram(
-                    question,
+                    result.get("question", question),   # the guarded (redacted) question
                     {
+                        "searched_docs": searched_docs,
+                        "rag_fallback": bool(result.get("rag_fallback")),
                         "rag_hits_count": rag_hits_count,
                         "best_distance": best_distance,
                         "matched_candidates": result.get("matched_candidates", []),
@@ -288,9 +311,12 @@ if question:
                 "route_reason": result.get("route_reason", ""),
                 "sources": result.get("sources", []),
                 "matched_candidates": result.get("matched_candidates", []),
-                "question": question,
+                "question": result.get("question", question),
+                "searched_docs": searched_docs,
+                "rag_fallback": bool(result.get("rag_fallback")),
                 "rag_hits_count": rag_hits_count,
                 "best_distance": best_distance,
+                "trend_chart_rows": chart_rows,
             })
         except Exception as e:
             error_msg = f"Something went wrong: {e}"

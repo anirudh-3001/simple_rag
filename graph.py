@@ -10,23 +10,31 @@ answering and the Insurance Trend Analyzer together behind one router.
   [input_guard] <- PII guardrail: redacts personal data in the question; blocks card/Aadhaar
       |            numbers (blocked -> END with a refusal; see guardrails.py)
       v
-  [retrieve]   <- always runs ChromaDB similarity search first (cheap)
+   [router]    <- Groq decides rag / web / llm / trends from the question + a short
+      |           catalog of your documents. No document search yet. (see router.py)
       |
-      v
-   [router]    <- decides: rag / web / llm / trends  (see router.py)
-      |
-  +-------+--------+---------+
-  |       |        |         |
-  v       v        v         v
- [rag]  [web]    [llm]    [trends]   <- trends: Tavily news -> insurance_trends pipeline
-  |       |        |         |          (see trend_node.py)
-  +---+---+--------+---------+
-      |
-      v
+  +-----------+-----------+----------+
+  |           |           |          |
+  v           |           |          |
+ [retrieve]   |           |          |  <- hybrid search (vector + BM25 keywords), ONLY on the rag route
+  |           |           |          |
+  v           v           v          v
+ [rag] ----> [web]      [llm]     [trends]   <- trends: Tavily news -> insurance_trends
+  |                                  |          pipeline (see trend_node.py)
+  |  documents didn't answer? -> web (or llm if there is no Tavily key)
+  |                                  |
+  +-----+-----------+-----------+----+
+        |
+        v
   [output_guard] <- PII guardrail: masks personal data in the answer and its sources
-      |
-      v
-     END
+        |
+        v
+       END
+
+Router-first: questions that don't need your documents never embed the
+question or touch ChromaDB. If the router picks rag but the retrieved text
+doesn't answer the question, the rag node hands it to web search (or general
+knowledge) instead of replying "not found" -- so a wrong rag guess is cheap.
 
 Each node reads/writes a shared `GraphState` dict. Nodes only ever
 return the keys they change -- LangGraph merges those into the running
@@ -39,7 +47,8 @@ from typing import Optional, TypedDict
 
 from langgraph.graph import StateGraph, START, END
 
-from rag_pipeline import RAGPipeline
+from rag_pipeline import RAGPipeline, SYSTEM_PROMPT as RAG_SYSTEM_PROMPT
+from candidate_filter import match_candidates
 from router import Router
 from web_search import TavilySearch
 from trend_node import TrendAnalyzer
@@ -61,6 +70,8 @@ class GraphState(TypedDict, total=False):
     guard_input: list[dict]     # PII found in the question: [{"type", "action", "count"}]
     guard_output: list[dict]    # PII found in the answer/sources
     guard_blocked: bool         # True -> the question was refused by input_guard
+    catalog_docs: int           # how many documents the router's catalog listed
+    rag_fallback: bool          # True -> rag found nothing useful; the question went to web/llm
 
 
 WEB_SYSTEM_PROMPT = """You are a helpful assistant that answers questions using ONLY the web search \
@@ -72,6 +83,16 @@ Rules:
 - Cite the source title when you use information from it.
 - Be concise and direct.
 """
+
+# The rag node's prompt: the usual RAG rules plus a NOT_FOUND signal, so the graph can tell
+# "the documents don't answer this" apart from a real answer, and fall back to web/llm.
+NOT_FOUND = "NOT_FOUND"
+FOUND_BY = {"both": "meaning + keywords", "meaning": "meaning", "keyword": "keywords"}  # hybrid search tags
+RAG_CHECKED_PROMPT = RAG_SYSTEM_PROMPT + (
+    "- IMPORTANT, this overrides the rule about saying you couldn't find it: if the context does "
+    f"not contain the information needed to answer the question at all, reply with exactly {NOT_FOUND} "
+    "and nothing else. If it answers the question even partly, answer with what it contains.\n"
+)
 
 LLM_SYSTEM_PROMPT = """You are a helpful, direct assistant. Answer using your own general knowledge.
 Be concise and clear. If the question needs current/real-time information you can't know, say so \
@@ -146,20 +167,35 @@ class RAGRouterGraph:
 
     def _retrieve_node(self, state: GraphState) -> dict:
         hits, matched_candidates = self.pipeline.retrieve_smart(state["question"], top_k=config.TOP_K)
-        best_distance = hits[0]["distance"] if hits else None
-        return {"rag_hits": hits, "best_distance": best_distance, "matched_candidates": matched_candidates}
+        distances = [h["distance"] for h in hits if h.get("distance") is not None]
+        best_distance = min(distances) if distances else None  # keyword-only hits have no distance
+        return {"rag_hits": hits, "best_distance": best_distance,
+                "matched_candidates": matched_candidates or state.get("matched_candidates") or []}
 
     def _router_node(self, state: GraphState) -> dict:
-        decision = self.router.decide(
-            state["question"],
-            state.get("rag_hits"),
-            state.get("matched_candidates"),
-        )
-        return {"route": decision["route"], "route_reason": decision["reason"]}
+        """Decides the route BEFORE any document search, from a one-line-per-document catalog."""
+        catalog = getattr(self.pipeline, "catalog", None)
+        catalog_text = catalog.as_prompt_text(config.ROUTER_CATALOG_MAX_DOCS) if catalog else ""
+        candidates = getattr(self.pipeline, "candidates", None)
+        matched = match_candidates(state["question"], candidates.known_names()) if candidates else []
+        decision = self.router.decide(state["question"], catalog_text, matched)
+        return {"route": decision["route"], "route_reason": decision["reason"],
+                "matched_candidates": matched, "catalog_docs": len(catalog) if catalog else 0}
+
+    def _fallback(self, state: GraphState, why: str) -> dict:
+        """The documents didn't answer: hand the question to web search (or the LLM)."""
+        target = "web" if self.web_search.enabled else "llm"
+        then = "searching the web instead" if target == "web" else "answering from general knowledge instead"
+        return {"route": target, "rag_fallback": True, "answer": "", "sources": [],
+                "route_reason": f"{state.get('route_reason', '')} Then: {why}, so {then}.".strip()}
 
     def _rag_node(self, state: GraphState) -> dict:
         hits = state.get("rag_hits") or []
+        # A question about a named person stays on that person's documents: no web fallback.
+        can_fall_back = config.RAG_FALLBACK_ENABLED and not state.get("matched_candidates")
         if not hits:
+            if can_fall_back:
+                return self._fallback(state, "the document search returned nothing")
             return {
                 "answer": "I couldn't find any relevant information in your documents -- "
                           "have you ingested any PDFs yet?",
@@ -167,16 +203,21 @@ class RAGRouterGraph:
             }
 
         context = self.pipeline._build_context(hits)
-        answer = self.pipeline._generate_answer(state["question"], context)
+        answer = self.pipeline._generate_answer(state["question"], context, system_prompt=RAG_CHECKED_PROMPT)
+        if (answer or "").strip().strip("*`'\" ").upper().startswith(NOT_FOUND):
+            if can_fall_back:
+                return self._fallback(state, "the retrieved document excerpts didn't answer the question")
+            answer = "I couldn't find that in your documents."
         sources = []
         for h in hits:
             candidate = h["metadata"].get("candidate_name")
             who = f"{candidate} -- " if candidate and candidate != "Unknown" else ""
             sources.append({
-                "label": f"{who}{h['metadata'].get('source', 'unknown')} (page {h['metadata'].get('page', '?')})",
+                "label": f"{who}{h['metadata'].get('source', 'unknown')} (page {h['metadata'].get('page', '?')})"
+                         + (f" · found by {FOUND_BY[h['found_by']]}" if h.get("found_by") in FOUND_BY else ""),
                 "detail": h["content"],
             })
-        return {"answer": answer, "sources": sources}
+        return {"answer": answer, "sources": sources, "rag_fallback": False}
 
     def _web_node(self, state: GraphState) -> dict:
         results = self.web_search.search(state["question"])
@@ -229,14 +270,17 @@ class RAGRouterGraph:
         return state["route"]
 
     def _input_guard_selector(self, state: GraphState) -> str:
-        return "blocked" if state.get("guard_blocked") else "retrieve"
+        return "blocked" if state.get("guard_blocked") else "continue"
+
+    def _after_rag(self, state: GraphState) -> str:
+        return state["route"] if state.get("rag_fallback") else "done"
 
     def _build_graph(self):
         graph = StateGraph(GraphState)
 
         graph.add_node("input_guard", self._input_guard_node)
-        graph.add_node("retrieve", self._retrieve_node)
         graph.add_node("router", self._router_node)
+        graph.add_node("retrieve", self._retrieve_node)
         graph.add_node("rag", self._rag_node)
         graph.add_node("web", self._web_node)
         graph.add_node("llm", self._llm_node)
@@ -247,15 +291,22 @@ class RAGRouterGraph:
         graph.add_conditional_edges(
             "input_guard",
             self._input_guard_selector,
-            {"retrieve": "retrieve", "blocked": END},
+            {"continue": "router", "blocked": END},
         )
-        graph.add_edge("retrieve", "router")
+        # Router first: only the rag route searches the documents.
         graph.add_conditional_edges(
             "router",
             self._route_selector,
-            {"rag": "rag", "web": "web", "llm": "llm", "trends": "trends"},
+            {"rag": "retrieve", "web": "web", "llm": "llm", "trends": "trends"},
         )
-        for answer_node in ("rag", "web", "llm", "trends"):
+        graph.add_edge("retrieve", "rag")
+        # rag either answered, or found nothing useful and hands the question to web / llm.
+        graph.add_conditional_edges(
+            "rag",
+            self._after_rag,
+            {"done": "output_guard", "web": "web", "llm": "llm"},
+        )
+        for answer_node in ("web", "llm", "trends"):
             graph.add_edge(answer_node, "output_guard")
         graph.add_edge("output_guard", END)
 

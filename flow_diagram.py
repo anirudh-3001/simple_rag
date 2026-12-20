@@ -7,8 +7,8 @@ demos like "I send a message, watch which node it goes to." This is
 different from generate_diagram.py (which prints the graph's static
 STRUCTURE, always the same regardless of any question) -- this one is
 built fresh per answer, labeled with that specific question's real
-runtime details: how many chunks were retrieved, the router's actual
-reason, and which single path (RAG / web / LLM / trends) really fired.
+runtime details: the router's actual reason, how many chunks were
+retrieved (only on the RAG path), and which single path (RAG / web / LLM / trends) really fired.
 
 Deliberately pure HTML + inline CSS, no JavaScript and no external
 CDN/script dependency (no mermaid.js, no internet needed to render it).
@@ -60,6 +60,9 @@ def _arrow(active: bool = True, vertical: bool = False) -> str:
     return f'<div style="color:{color};font-size:22px;padding:0 6px;">→</div>'
 
 
+_TRIED_STYLE = "background:#fff4e0;border:2px dashed #c9860a;color:#6b4a00;"
+
+
 def build_flow_html(
     question: str,
     rag_hits_count: int,
@@ -67,52 +70,60 @@ def build_flow_html(
     matched_candidates: list[str] | None,
     route: str,
     route_reason: str,
+    searched_docs: bool = False,
+    rag_fallback: bool = False,
 ) -> str:
+    """Router-first layout: Question -> Router -> one of four branches. The document
+    search (retrieve) only appears inside the RAG branch, because that is the only
+    place it runs. If RAG was tried but the documents didn't answer, the RAG box is
+    drawn as 'tried' and the branch it handed over to is the one marked taken."""
     matched_candidates = matched_candidates or []
     route = route if route in ROUTE_INFO else "llm"
-
-    # --- node subtitles, filled with real numbers from this exact run ---
-    retrieve_sub = f"{rag_hits_count} chunk(s) retrieved"
-    if best_distance is not None:
-        retrieve_sub += f"<br/>closest distance: {best_distance:.3f}"
-    if matched_candidates:
-        retrieve_sub += f"<br/>🎯 named: {_esc(', '.join(matched_candidates), 40)}"
 
     router_sub = _esc(route_reason, 110) if route_reason else (
         "Named-person match — decided instantly, no Groq call needed"
         if matched_candidates else "Classifier call decided this route"
     )
 
-    q_box = _box(f"❓ Question", _esc(question, 70), _FLOW_STYLE, width="220px")
-    r_box = _box("🔍 Retrieve", retrieve_sub, _FLOW_STYLE, width="200px")
-    rt_box = _box("🧭 Router", router_sub, _FLOW_STYLE, width="240px")
+    q_box = _box("❓ Question", _esc(question, 70), _FLOW_STYLE, width="240px")
+    rt_box = _box("🧭 Router", router_sub, _FLOW_STYLE, width="300px")
     ans_box = _box("✅ Final Answer", ROUTE_INFO[route]["desc"], _ANSWER_STYLE, width="200px")
+
+    retrieve_sub = f"🔍 searched: {rag_hits_count} chunk(s)"
+    if best_distance is not None:
+        retrieve_sub += f"<br/>closest distance: {best_distance:.3f}"
+    if matched_candidates:
+        retrieve_sub += f"<br/>🎯 {_esc(', '.join(matched_candidates), 40)}"
 
     branch_boxes = []
     for key in ROUTE_ORDER:
         info = ROUTE_INFO[key]
-        active = key == route
-        style = _ACTIVE_STYLE if active else _INACTIVE_STYLE
-        title = f'{info["emoji"]} {info["label"]}' + ("  ✓ taken" if active else "")
-        branch_boxes.append(_box(title, "" if active else "not taken", style, width="140px"))
+        title = f'{info["emoji"]} {info["label"]}'
+        if key == route:
+            sub = retrieve_sub if key == "rag" and searched_docs else ("↪️ after RAG" if rag_fallback else "")
+            branch_boxes.append(_box(title + "  ✓ taken", sub, _ACTIVE_STYLE, width="150px"))
+        elif key == "rag" and rag_fallback:
+            branch_boxes.append(_box(title + " — tried", retrieve_sub + "<br/>didn't answer ↪️", _TRIED_STYLE, width="150px"))
+        else:
+            branch_boxes.append(_box(title, "not taken", _INACTIVE_STYLE, width="150px"))
 
     branches_row = (
-        '<div style="display:flex;justify-content:center;gap:18px;margin:6px 0;">'
+        '<div style="display:flex;justify-content:center;gap:16px;margin:6px 0;">'
         + "".join(branch_boxes)
         + "</div>"
     )
 
     active_idx = ROUTE_ORDER.index(route)
-    down_arrows = '<div style="display:flex;justify-content:center;gap:18px;margin:2px 0;">'
+    down_arrows = '<div style="display:flex;justify-content:center;gap:16px;margin:2px 0;">'
     for i in range(len(ROUTE_ORDER)):
-        down_arrows += f'<div style="width:140px;text-align:center;">{_arrow(active=(i == active_idx), vertical=True)}</div>'
+        down_arrows += f'<div style="width:150px;text-align:center;">{_arrow(active=(i == active_idx), vertical=True)}</div>'
     down_arrows += "</div>"
 
     html = f"""
     <div style="background:#ffffff;padding:18px;border-radius:14px;
                 border:1px solid #e2e2e2;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">
       <div style="display:flex;align-items:center;justify-content:center;flex-wrap:wrap;margin-bottom:4px;">
-        {q_box}{_arrow()}{r_box}{_arrow()}{rt_box}
+        {q_box}{_arrow()}{rt_box}
       </div>
       {_arrow(vertical=True)}
       {branches_row}

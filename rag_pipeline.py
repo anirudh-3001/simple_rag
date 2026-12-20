@@ -25,6 +25,8 @@ from chunker import RecursiveChunker
 from embedder import HuggingFaceEmbedder
 from vector_store import ChromaVectorStore
 from candidate_filter import CandidateRegistry, match_candidates
+from catalog import DocumentCatalog
+from hybrid import BM25Index, reciprocal_rank_fusion
 from config import config
 
 
@@ -56,6 +58,8 @@ class RAGPipeline:
         self.embedder = HuggingFaceEmbedder()
         self.vector_store = ChromaVectorStore()
         self.candidates = CandidateRegistry(config.CANDIDATES_FILE)
+        self.catalog = DocumentCatalog(config.CATALOG_FILE)  # what the router reads (see catalog.py)
+        self._keyword_index: BM25Index | None = None          # built on first search (see hybrid.py)
 
         if not config.GROQ_API_KEY:
             raise RuntimeError(
@@ -63,6 +67,28 @@ class RAGPipeline:
                 "or export GROQ_API_KEY in your shell."
             )
         self.groq_client = Groq(api_key=config.GROQ_API_KEY)
+        self.ensure_catalog()
+
+    def ensure_catalog(self) -> int:
+        """
+        Adds any stored PDF that is missing from the router's catalog (e.g. a
+        collection ingested before catalog.py existed). Without this the router
+        would see an empty catalog and never choose your documents. One Groq call
+        per missing PDF, once; returns how many were added. Never raises.
+        """
+        try:
+            if self.vector_store.count() == 0:
+                return 0
+            known = self.catalog.entries()
+            added = 0
+            for source, info in self.vector_store.documents_overview().items():
+                if source not in known:
+                    self.catalog.add(source, info["sample"], self.groq_client,
+                                     owner=info["owner"], pages=info["pages"])
+                    added += 1
+            return added
+        except Exception:
+            return 0
 
     # ------------------------------------------------------------------
     # Ingestion: PDFs -> Documents -> Chunks -> embeddings -> ChromaDB
@@ -72,6 +98,8 @@ class RAGPipeline:
         if reset:
             self.vector_store.reset()
             self.candidates.reset()
+            self.catalog.reset()
+            self._keyword_index = None
 
         documents = self.loader.load_directory(directory)
         return self._ingest_documents(documents)
@@ -81,6 +109,8 @@ class RAGPipeline:
         if reset:
             self.vector_store.reset()
             self.candidates.reset()
+            self.catalog.reset()
+            self._keyword_index = None
 
         documents = []
         for path in pdf_paths:
@@ -92,7 +122,18 @@ class RAGPipeline:
         chunks = self.chunker.chunk_documents(documents)
         chunks = self.embedder.embed_chunks(chunks)
         self.vector_store.add_chunks(chunks)
+        self._keyword_index = None  # new chunks: rebuild the keyword index on the next search
         return len(chunks)
+
+    @property
+    def keyword_index(self) -> BM25Index:
+        """BM25 index over every stored chunk, built in one pass the first time it's needed."""
+        if self._keyword_index is None:
+            index = BM25Index()
+            for chunk_id, text, meta in self.vector_store.iter_chunks():
+                index.add(chunk_id, text, meta)
+            self._keyword_index = index
+        return self._keyword_index
 
     def _assign_candidate_names(self, documents) -> None:
         """
@@ -121,6 +162,10 @@ class RAGPipeline:
             for doc in docs:
                 doc.metadata["candidate_name"] = name
 
+            # One-line description of the whole file for the router (cached; see catalog.py)
+            first_pages = "\n".join(d.content for d in docs_sorted[:2])
+            self.catalog.add(source, first_pages, self.groq_client, owner=name, pages=len(docs))
+
     # ------------------------------------------------------------------
     # Querying: question -> retrieve -> generate
     # ------------------------------------------------------------------
@@ -131,9 +176,19 @@ class RAGPipeline:
         where: dict | None = None,
     ) -> list[dict]:
         """Retrieve the top_k most relevant chunks for a question, optionally
-        scoped to a metadata filter (e.g. a specific candidate_name)."""
+        scoped to a metadata filter (e.g. a specific candidate_name).
+
+        Hybrid (default): vector search and BM25 keyword search each return
+        HYBRID_CANDIDATES hits, merged with Reciprocal Rank Fusion; each hit is
+        tagged found_by = "both" / "meaning" / "keyword". HYBRID_SEARCH=false
+        gives plain vector search."""
         query_embedding = self.embedder.embed_query(question)
-        return self.vector_store.query(query_embedding, top_k=top_k, where=where)
+        if not config.HYBRID_SEARCH:
+            return self.vector_store.query(query_embedding, top_k=top_k, where=where)
+        n = max(top_k, config.HYBRID_CANDIDATES)
+        vector_hits = self.vector_store.query(query_embedding, top_k=n, where=where)
+        keyword_hits = self.keyword_index.search(question, top_k=n, where=where)
+        return reciprocal_rank_fusion(vector_hits, keyword_hits, top_k=top_k, rrf_k=config.RRF_K)
 
     def retrieve_smart(self, question: str, top_k: int = config.TOP_K) -> tuple[list[dict], list[str]]:
         """
@@ -200,13 +255,13 @@ class RAGPipeline:
             blocks.append(f"[Source {i}: {who}{source}, page {page}]\n{hit['content']}")
         return "\n\n---\n\n".join(blocks)
 
-    def _generate_answer(self, question: str, context: str) -> str:
+    def _generate_answer(self, question: str, context: str, system_prompt: str = SYSTEM_PROMPT) -> str:
         user_prompt = f"Context:\n{context}\n\nQuestion: {question}"
 
         response = self.groq_client.chat.completions.create(
             model=config.GROQ_MODEL,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             temperature=config.GROQ_TEMPERATURE,

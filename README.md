@@ -17,23 +17,23 @@ easy to read, test, and swap out.
                          │  input_guard  │   blocks card/Aadhaar numbers (→ END)
                          └───────┬───────┘
                                  ▼
-                         ┌───────────────┐
-                         │   retrieve    │   ChromaDB similarity search
-                         │  (always runs)│   against your ingested PDFs
-                         └───────┬───────┘
-                                 ▼
-                         ┌───────────────┐
-                         │    router     │   named person in question → rag
-                         │               │   (exact match, no LLM call)
-                         └───────┬───────┘   otherwise → one classifier call,
-          ┌─────────────┬────────┴─────┬─────────────┐  shown the actual retrieved
-          ▼             ▼              ▼             ▼  text, picks rag / web / llm / trends
+                         ┌───────────────┐   named person in question → rag (exact match)
+                         │    router     │   otherwise one Groq call that reads a short
+                         │               │   CATALOG of your documents (one line per PDF),
+                         └───────┬───────┘   NOT the documents → rag / web / llm / trends
+          ┌─────────────┬────────┴─────┬─────────────┐
+          ▼             │              │             │
+     ┌──────────┐       │              │             │
+     │ retrieve │  ChromaDB search — only on the rag route
+     └────┬─────┘       │              │             │
+          ▼             ▼              ▼             ▼
      ┌────────┐    ┌────────┐     ┌────────┐    ┌──────────┐
-     │  rag   │    │  web   │     │  llm   │    │  trends  │
+     │  rag   │ ─▶ │  web   │     │  llm   │    │  trends  │
      │ your   │    │ Tavily │     │ Groq,  │    │ Tavily → │
      │ PDFs   │    │ search │     │ no ctx │    │ insurance│
      └───┬────┘    └───┬────┘     └───┬────┘    │ analyzer │
-         │             │              │         └────┬─────┘
+         │  documents didn't answer?  │         └────┬─────┘
+         │  → web (or llm, no Tavily) │              │
           └─────────────┴───────┬──────┴──────────────┘
                                  ▼
                          ┌───────────────┐   PII guardrail: masks personal data
@@ -65,7 +65,10 @@ embedder.py   → HuggingFaceEmbedder turns each Chunk's text into a vector
 vector_store.py → ChromaVectorStore stores embedded Chunks in a persistent
    │               local ChromaDB collection (chroma_db/ folder)
    ▼
-rag_pipeline.py → RAGPipeline: retrieval + Groq answer generation, reused
+hybrid.py     → BM25 keyword index + Reciprocal Rank Fusion (hybrid search)
+   │
+   ▼
+rag_pipeline.py → RAGPipeline: hybrid retrieval + Groq answer generation, reused
    │               by the "rag" node in the router graph below
    ▼
 router.py     → Router: decides rag / web / llm per question
@@ -85,17 +88,19 @@ app.py        → Streamlit chat UI on top of the router graph (upload PDFs,
 | `chunker.py` | `RecursiveChunker` — recursive character text splitting |
 | `embedder.py` | `HuggingFaceEmbedder` — sentence-transformers embedding wrapper |
 | `vector_store.py` | `ChromaVectorStore` — ChromaDB persistence + similarity search |
+| `hybrid.py` | `BM25Index` keyword search + `reciprocal_rank_fusion` — the keyword half of hybrid search and the merge step |
 | `rag_pipeline.py` | `RAGPipeline` — retrieval + Groq answer generation for the RAG path |
 | `candidate_filter.py` | `CandidateRegistry` / `match_candidates` — identifies each document's owner and scopes retrieval by person, so different people's documents never get blended together |
-| `router.py` | `Router` — decides rag / web / llm / trends per question ("retrieve-then-decide") |
+| `router.py` | `Router` — decides rag / web / llm / trends per question from the document catalog, before any search |
+| `catalog.py` | `DocumentCatalog` — one-line summary + topics per PDF, written at ingest, read by the router |
 | `web_search.py` | `TavilySearch` — thin wrapper around the Tavily web search API |
-| `graph.py` | `RAGRouterGraph` — the LangGraph graph tying retrieve → router → {rag, web, llm, trends} together |
+| `graph.py` | `RAGRouterGraph` — the LangGraph graph: input_guard → router → {retrieve → rag, web, llm, trends} → output_guard, with the rag → web/llm fallback |
 | `guardrails.py` | PII guardrails: detectors (email, card, Aadhaar, PAN, phone, IP) and strategies (redact / mask / hash / block), used by the `input_guard` and `output_guard` nodes |
 | `trend_node.py` | `TrendAnalyzer` — the "trends" path: Tavily news/reddit results → Insurance Trend Analyzer → one Groq-written answer + trend table |
 | `insurance_trends/` | The Insurance Trend Analyzer pipeline (from github.com/anirudh-3001/trend), packaged for this project: clustering, OKF rulebook (`knowledge_bundle/`), risk engine, 381-post sample dataset |
 | `tests/` | Offline tests for the 4-way router, the trends node and the graph (`python -m pytest tests -q`; no keys or network needed) |
 | `generate_diagram.py` | Prints the current graph's Mermaid diagram source (regenerate anytime the graph changes) |
-| `view_graph.py` | Renders the compiled graph (`START → retrieve → router → {rag/web/llm/trends} → END`) as an actual PNG picture — the standard LangGraph `IPython.display` way, with an automatic offline fallback if that needs internet it can't get |
+| `view_graph.py` | Renders the compiled graph (`START → input_guard → router → {retrieve → rag / web / llm / trends} → output_guard → END`) as an actual PNG picture — the standard LangGraph `IPython.display` way, with an automatic offline fallback if that needs internet it can't get |
 | `flow_diagram.py` | Builds the per-question "which node did this go to" node-by-node diagram (see the app's "🔀 See how this question was routed" expander) |
 | `app.py` | Streamlit frontend — chat UI with a per-answer routing badge |
 
@@ -144,9 +149,9 @@ the router chose that path.
 
 **Watching it happen live, node by node:** while a question is being
 answered, an expanded "Processing your question..." status box shows each
-node the MOMENT it actually finishes — 🔍 Retrieve (with the real chunk
-count and distance), then 🧭 Router (with its real decision and reason),
-then whichever of 📚/🌐/🤖 actually ran. This isn't a fake delay or a
+node the MOMENT it actually finishes — 🧭 Router (with its real decision
+and reason), then 🔍 Retrieve (only on the documents route, with the real
+chunk count and distance), then whichever answer node actually ran. This isn't a fake delay or a
 pre-scripted animation — it's built on `graph.py`'s `run_streaming()`,
 which wraps LangGraph's own `.stream(..., stream_mode="updates")`, so the
 UI is reacting to the graph's real execution as it happens. If a step
@@ -155,9 +160,9 @@ line appears.
 
 **Demoing the routing to someone else (e.g. your manager):** click **"🔀
 See how this question was routed (node-by-node)"** under any answer. It
-draws a small diagram — Question → Retrieve → Router → (RAG / Web / LLM,
-only the one actually taken lit up green, the other two dimmed and marked
-"not taken") → Final Answer — labeled with that exact question's real
+draws a small diagram — Question → Router → (RAG / Web / LLM / Trends,
+only the one actually taken lit up green, the others dimmed and marked
+"not taken"; a RAG attempt that fell back is shown as "tried") → Final Answer — labeled with that exact question's real
 numbers (how many chunks were retrieved, the router's actual reason,
 which person's name it matched if any). It's built fresh per question in
 `flow_diagram.py`, and it's plain HTML/CSS with no external script or
@@ -207,21 +212,34 @@ end to end without opening a browser.
 
 ## How the router decides
 
-1. Every question always runs a ChromaDB similarity search first — this is
-   cheap, so there's no reason to skip it.
+**Router first, search second.** The router decides before any document
+search, so questions that don't need your PDFs ("hi", "latest news about
+Groq", "what's trending in insurance?") never embed the question and never
+touch ChromaDB.
+
+1. **The catalog.** At ingest time, one Groq call per PDF writes a
+   one-sentence summary and a few topic keywords (`catalog.py`, cached in
+   `chroma_db/catalog.json`, rebuilt with "Rebuild from scratch"). The router
+   is shown this catalog — one line per document — instead of raw chunks.
+   With more than `ROUTER_CATALOG_MAX_DOCS` (40) documents it sees the first
+   40 lines plus the most common topics of the rest, so the prompt stays
+   small however big the collection gets.
 2. If the question names a person already identified in your ingested
-   documents (see the candidate-scoping section below), the router trusts
-   that exact match and routes straight to RAG, scoped to that person. No
-   LLM call needed — this is a deterministic string match, not a guess.
-3. Otherwise, one small, deterministic (`temperature=0`) Groq call decides
-   the route — **every time**, not just for "unclear" cases. Critically,
-   that call is shown the actual text of the single closest chunk ChromaDB
-   found (plus its distance, as a weak hint), and is asked: does this
-   excerpt's real content answer the question? If yes → RAG. If no, does
-   the question need a live web search (news, prices, current events,
-   specific facts) → web. Otherwise (general knowledge, casual
-   conversation, reasoning) → plain LLM.
-4. If the classifier picks "web" but no `TAVILY_API_KEY` is configured, the
+   documents, the router trusts that exact match and routes straight to RAG,
+   scoped to that person. No LLM call needed.
+3. Otherwise, one small, deterministic (`temperature=0`) Groq call picks
+   rag / web / llm / trends from the question and the catalog. It is told to
+   pick rag whenever a catalogued document could plausibly contain the
+   answer — being wrong is cheap, see the next step.
+4. **Self-correcting rag.** On the rag route, `retrieve` searches ChromaDB
+   and the rag node answers from the excerpts. Its prompt asks Groq to reply
+   `NOT_FOUND` if the excerpts don't answer the question; the graph then
+   hands the question to web search (or general knowledge when there's no
+   Tavily key) instead of replying "not found". The chat shows this as
+   "your documents didn't answer this ↪️ handing over". Questions about a
+   named person never fall back to the web. Switch the fallback off with
+   `RAG_FALLBACK_ENABLED=false`.
+5. If the classifier picks "web" but no `TAVILY_API_KEY` is configured, the
    router gracefully falls back to the LLM path instead of erroring out.
 
 **Why not a raw distance-number threshold?** An earlier version of this
@@ -237,6 +255,35 @@ distance number by itself and always let the classifier look at the
 actual retrieved content before deciding — one extra fast Groq call per
 question, in exchange for routing that's actually correct instead of
 occasionally confidently wrong.
+
+That "always retrieve, then decide" design routed well but searched
+the documents for every single question. The catalog + self-correcting
+rag design above keeps the accuracy without that cost.
+
+## Hybrid search (on the rag route)
+
+Vector search finds chunks with the same **meaning** ("how much time off do I get?"
+finds "Annual Leave: 24 days"), but it is weak at **exact tokens**: policy numbers
+like `HR-POL-017`, names, product codes, rare terms. Keyword search (BM25) is the
+opposite. So `retrieve` runs both:
+
+1. **Vector search**: the top 20 chunks from ChromaDB by embedding similarity.
+2. **Keyword search**: the top 20 chunks by BM25 (`hybrid.py`), which scores the words
+   a chunk shares with the question and weights rare words more. Codes like
+   `HR-POL-017` are indexed whole and in parts, so `POL 017` matches too.
+3. **Reciprocal Rank Fusion** merges the two lists: each chunk scores
+   `1 / (60 + rank)` in every list it appears in. It uses ranks only, so a cosine
+   distance never has to be compared with a BM25 score. The top `TOP_K` (4) go to Groq.
+
+Both searches respect the named-person filter, so one person's resume never leaks
+into another person's answer. The chat's status line shows how each chunk was found
+(by meaning, by keywords, or both), and so do the sources.
+
+The BM25 index is kept in memory, built from the chunks already in ChromaDB on the
+first search and rebuilt after each ingest. Pure Python, nothing extra to install.
+It is comfortable up to tens of thousands of chunks; for millions, a search engine
+with built-in BM25 (Elasticsearch / OpenSearch) is the next step.
+Set `HYBRID_SEARCH=false` in `.env` for vector-only search.
 
 ## The insurance trends route
 
@@ -377,6 +424,8 @@ to set up.)
   above), so if you ever want to trade a little accuracy for speed/cost,
   this is the knob to point at a smaller model.
 - `TOP_K` — how many chunks get retrieved per question.
+- `HYBRID_SEARCH` — `true` (default): vector + BM25 keyword search merged with RRF; `false`: vector only.
+- `HYBRID_CANDIDATES` / `RRF_K` — hits each method contributes before fusion (20) and the RRF constant (60).
 - `TAVILY_MAX_RESULTS` — how many web search results get pulled per question
   on the "web" path.
 - The first time you run anything that loads the embedding model, it will
@@ -400,6 +449,11 @@ new route, Tavily-to-post conversion, the sample-data fallback, compatibility of
 analyzer with the pinned `groq==0.13.1` and `tavily-python==0.8.4`, and the PII guardrails
 (detectors, checksums, each strategy, blocking before any node runs, redaction reaching the
 router/LLM, masking of answers and sources, and the off switch).
+The router-first tests check that only the rag route searches ChromaDB, that the router
+sees the document catalog, the rag → web/llm fallback (and when it must not happen), the
+catalog cache and size cap, and that a collection ingested before the catalog existed
+still gets one. The hybrid search tests check BM25 ranking, the person filter, RRF
+merging, and that hybrid retrieval finds an exact policy code that vector search misses.
 
 ## Re-ingesting
 

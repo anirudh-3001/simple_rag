@@ -83,7 +83,7 @@ class RecordingRouter:
     def __init__(self, route):
         self.route, self.questions = route, []
 
-    def decide(self, question, rag_hits, matched_candidates=None):
+    def decide(self, question, catalog, matched_candidates=None):
         self.questions.append(question)
         return {"route": self.route, "reason": "test"}
 
@@ -98,7 +98,7 @@ class RecordingPipeline(FakePipeline):
         return [{"content": "Contact: ravi.kumar@example.com, +91 98765 43210", "distance": 0.3,
                  "metadata": {"source": "resume.pdf", "page": 1}}], []
 
-    def _generate_answer(self, question, context):
+    def _generate_answer(self, question, context, system_prompt=None):
         return self.answer
 
 
@@ -123,7 +123,9 @@ def test_card_number_blocks_before_anything_runs():
 def test_question_is_redacted_before_retrieval_router_and_llm():
     g, pipeline, router, groq = make(route="llm")
     result = g.run("I'm priya@example.com, PAN ABCPE1234F. What is a term plan?")
-    for seen in (pipeline.retrieved[0], router.questions[0], groq.calls[0]["messages"][-1]["content"]):
+    g2, pipeline2, *_ = make(route="rag", answer="A term plan is cover for a fixed period.")
+    g2.run("I'm priya@example.com, PAN ABCPE1234F. What is a term plan?")
+    for seen in (pipeline2.retrieved[0], router.questions[0], groq.calls[0]["messages"][-1]["content"]):
         assert "priya@example.com" not in seen and "ABCPE1234F" not in seen
         assert "[REDACTED_EMAIL]" in seen and "[REDACTED_PAN]" in seen
     assert {"type": "email", "action": "redact", "count": 1} in result["guard_input"]
@@ -141,7 +143,7 @@ def test_answer_and_sources_are_masked():
 def test_clean_question_passes_untouched():
     g, pipeline, *_ = make(route="llm")
     result = g.run("hi, how are you?")
-    assert pipeline.retrieved == ["hi, how are you?"]
+    assert pipeline.retrieved == []          # router-first: no document search for small talk
     assert result["guard_input"] == [] and result["guard_blocked"] is False
 
 
